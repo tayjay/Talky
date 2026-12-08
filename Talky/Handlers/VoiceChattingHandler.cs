@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using InventorySystem.Items;
 using LabApi.Events.Arguments.PlayerEvents;
 using PlayerRoles.FirstPersonControl.Thirdperson.Subcontrollers;
 using PlayerStatsSystem;
@@ -25,6 +26,9 @@ public sealed class VoiceChattingHandler
 
     private void OnNewVoiceSending(PlayerSendingVoiceMessageEventArgs ev)
     {
+        if (!ev.IsAllowed)
+            return;
+
         if (ev.Message.Channel is VoiceChatChannel.Proximity or
             VoiceChatChannel.Radio or
             VoiceChatChannel.Intercom or

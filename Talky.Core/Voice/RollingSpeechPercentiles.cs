@@ -227,6 +227,7 @@ public struct SpeechObservationCadence
 
     public int RequiredSamples => _requiredSamples;
     public int FreshSamples => _freshSamples;
+    public int SamplesUntilObservation => _requiredSamples - _samplesSinceObservation;
 
     public bool Advance(int decodedSamples)
     {

@@ -18,7 +18,7 @@
         <DebugSymbols>true</DebugSymbols>
         <DebugType>full</DebugType>
         <Optimize>false</Optimize>
-        <OutputPath>bin\Debug\</OutputPath>
+        <OutputPath>bin\$(TalkyOutputSubdirectory)\</OutputPath>
         <DefineConstants>DEBUG;TRACE</DefineConstants>
         <WarningLevel>4</WarningLevel>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -27,7 +27,7 @@
         <PlatformTarget>x64</PlatformTarget>
         <DebugType>pdbonly</DebugType>
         <Optimize>true</Optimize>
-        <OutputPath>bin\Release\</OutputPath>
+        <OutputPath>bin\$(TalkyOutputSubdirectory)\</OutputPath>
         <DefineConstants>TRACE</DefineConstants>
         <WarningLevel>4</WarningLevel>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -36,7 +36,7 @@
         <PlatformTarget>x64</PlatformTarget>
         <DebugType>pdbonly</DebugType>
         <Optimize>true</Optimize>
-        <OutputPath>bin\EXILED\</OutputPath>
+        <OutputPath>bin\$(TalkyOutputSubdirectory)\</OutputPath>
         <DefineConstants>EXILED;TRACE</DefineConstants>
         <WarningLevel>4</WarningLevel>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -61,6 +61,7 @@
         <Compile Include="Settings\Config.cs" />
         <Compile Include="Settings\TranslationsConfig.cs" />
         <Compile Include="TalkyBridge.cs" />
+        <Compile Include="Voice\AuthoredPcmStreamState.cs" />
         <Compile Include="Voice\RollingSpeechPercentiles.cs" />
         <Compile Include="Voice\VoicePresentationState.cs" />
     </ItemGroup>

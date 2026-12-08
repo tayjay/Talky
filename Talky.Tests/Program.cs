@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Talky.Performance;
 using Talky.Settings;
@@ -15,6 +15,7 @@ internal static class Program
     {
         try
         {
+            _assertions += AuthoredPcmStreamTests.Run();
             TestRollingVoiceEnergy();
             _assertions += RollingSpeechPercentilesTests.Run();
             _assertions += CedModCompatibilityTests.Run();

@@ -139,6 +139,14 @@ internal static class RollingSpeechPercentilesTests
         for (int packet = 0; packet < 9; packet++)
             True(!cadence.Advance(480), "Speech cadence re-primes after gap");
         True(cadence.Advance(480), "Speech cadence observes after gap re-prime");
+
+        cadence.Reset();
+        True(cadence.Advance(5760), "Speech cadence crosses a window with a long packet");
+        Equal(3840, cadence.SamplesUntilObservation, "Long packet retains its 960-sample remainder");
+        True(!cadence.Advance(3839), "A partial remainder cannot complete the next window");
+        Equal(1, cadence.SamplesUntilObservation, "Cadence exposes the exact next boundary");
+        True(cadence.Advance(1), "One final sample completes the next window");
+        Equal(4800, cadence.SamplesUntilObservation, "A completed window starts a fresh boundary");
     }
 
     private static void TestBriefLoudBurstAgainstModerateHistory()

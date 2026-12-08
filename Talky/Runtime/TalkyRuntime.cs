@@ -2,10 +2,12 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using GameCore;
+using InventorySystem.Items;
 using LabApi.Events.Arguments.PlayerEvents;
 using LabApi.Features.Wrappers;
 using PlayerRoles.FirstPersonControl.Thirdperson.Subcontrollers;
 using Talky.Behaviours;
+using Talky.Api;
 using Talky.Performance;
 using Talky.Settings;
 using UnityEngine;
@@ -38,6 +40,7 @@ public sealed class TalkyRuntime : IDisposable
     private TalkyRuntimePolicy _policy;
     private EffectivePerformancePolicy _effectivePerformancePolicy;
     private bool _enabled;
+    private int _unityThreadId;
     private bool _updateSubscribed;
     private float _nextSpeechTick;
     private float _nextLookTick;
@@ -65,6 +68,7 @@ public sealed class TalkyRuntime : IDisposable
     }
 
     public bool IsEnabled => _enabled;
+    internal bool IsUnityThread => _enabled && Environment.CurrentManagedThreadId == _unityThreadId;
     public TalkyRuntimePolicy Policy => _policy;
     public EffectivePerformancePolicy EffectivePerformancePolicy => _effectivePerformancePolicy;
     public IReadOnlyDictionary<uint, SpeechTracker> SpeechTrackers => _speechByNetworkId;
@@ -84,6 +88,7 @@ public sealed class TalkyRuntime : IDisposable
                 "Talky runtime retains an unresolved Unity update subscription.");
         }
 
+        _unityThreadId = Environment.CurrentManagedThreadId;
         _enabled = true;
         try
         {
@@ -107,6 +112,7 @@ public sealed class TalkyRuntime : IDisposable
     {
         // Make retained callbacks inert while preserving ownership for retryable cleanup.
         _enabled = false;
+        AuthoredNarration.CancelAll();
         Exception firstFailure = null;
         if (_updateSubscribed)
         {
@@ -213,6 +219,7 @@ public sealed class TalkyRuntime : IDisposable
             return;
 
         uint networkId = player.NetworkId;
+        AuthoredNarration.Cancel(networkId);
         RemoveScheduledActions(networkId);
         Plugin.Instance?.Settings?.ForgetPlayer(networkId);
         if (!_speechByNetworkId.TryGetValue(networkId, out SpeechTracker speech) || speech == null)
@@ -262,6 +269,7 @@ public sealed class TalkyRuntime : IDisposable
 
     public void UnregisterPlayer(uint networkId, bool destroyComponents = true)
     {
+        AuthoredNarration.Cancel(networkId);
         RemoveScheduledActions(networkId);
         Plugin.Instance?.Settings?.ForgetPlayer(networkId);
         _activeLookTargets.Remove(networkId);
@@ -293,6 +301,7 @@ public sealed class TalkyRuntime : IDisposable
         if (!_enabled)
             return;
 
+        AuthoredNarration.CancelAll();
         ClearPlayers(true);
         _pendingConsumables.Clear();
         _pendingEmotions.Clear();
@@ -322,6 +331,10 @@ public sealed class TalkyRuntime : IDisposable
 
     public bool IsLookTargetActive(uint networkId) => _activeLookTargets.Contains(networkId);
 
+    internal bool IsAuthoredViewerAllowed(ReferenceHub target, ReferenceHub receiver) =>
+        !TryGetSpeechTracker(target.netId, out var speech) || speech.AuthoredSession == null ||
+        speech.AuthoredSession.AllowsViewer(receiver);
+
     public void HandleVoice(uint networkId, byte[] data, int length)
     {
         HandleVoice(networkId, data, length, VoiceChatChannel.None);
@@ -348,7 +361,7 @@ public sealed class TalkyRuntime : IDisposable
         int length,
         VoiceChatChannel channel)
     {
-        if (!_enabled || source == null)
+        if (!_enabled || source == null || source.AuthoredSession != null)
             return;
 
         TalkyPerformanceMonitor monitor = Plugin.Instance?.PerformanceMonitor;
@@ -366,7 +379,7 @@ public sealed class TalkyRuntime : IDisposable
             _decodedSamples += decoded;
             monitor?.Count(PerformanceCounter.DecodedSamples, decoded);
             SpeechTracker target = ResolveVoiceTarget(source, source.Proxy);
-            if (!target.PresentVoiceFrom(source, decoded, now))
+            if (target.AuthoredSession != null || !target.PresentVoiceFrom(source, decoded, now))
                 return;
 
             if (_policy.EnableGlancing &&
@@ -398,7 +411,7 @@ public sealed class TalkyRuntime : IDisposable
             return;
 
         uint networkId = eventArgs.Player.NetworkId;
-        if (!TryGetSpeechTracker(networkId, out _))
+        if (!TryGetSpeechTracker(networkId, out var speech) || speech.AuthoredSession != null)
             return;
 
         if (_pendingEmotions.Remove(networkId))
@@ -425,7 +438,7 @@ public sealed class TalkyRuntime : IDisposable
         if (!_enabled)
             return;
 
-        if (TryGetSpeechTracker(networkId, out SpeechTracker tracker))
+        if (TryGetSpeechTracker(networkId, out SpeechTracker tracker) && tracker.AuthoredSession == null)
             tracker.OverrideEmotion(preset, durationMilliseconds);
     }
 
@@ -492,6 +505,7 @@ public sealed class TalkyRuntime : IDisposable
         try
         {
             float now = Time.time;
+            AuthoredNarration.Tick();
             long schedulerStarted = monitor?.Begin(PerformanceMetric.SchedulerOverhead, 1) ??
                                     PerformanceProfiler.NotSampled;
             try

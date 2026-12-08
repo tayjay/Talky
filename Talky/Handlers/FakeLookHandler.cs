@@ -197,7 +197,7 @@ public class FakeLookHandler
         if (!capturedPrevious)
             return role;
 
-        if (!runtime.IsLookTargetActive(target.netId))
+        if (!runtime.IsLookTargetActive(target.netId) || !runtime.IsAuthoredViewerAllowed(target, receiver))
             return role;
 
         int[] bufferPlayerIds;
@@ -424,6 +424,8 @@ public class FakeLookHandler
             }
 
             monitor?.Count(PerformanceCounter.ActiveTargetHits);
+            if (!runtime.IsAuthoredViewerAllowed(target, receiver))
+                return RecordSelectorPassThrough(monitor, liveMouseLook);
             if (!LookSyncSelectionPolicy.IsViewerAllowed(
                     target.IsSpectatedBy(receiver),
                     monitor?.CurrentPolicy?.SpectatorHeadMovementsEnabled == true))

@@ -2,7 +2,7 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
     <TalkyRepositoryRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</TalkyRepositoryRoot>
-    <TalkyReferenceManifest>$(TalkyRepositoryRoot)\build\reference-manifest.json</TalkyReferenceManifest>
+    <TalkyReferenceManifest Condition=" '$(TalkyReferenceManifest)' == '' ">$(TalkyRepositoryRoot)\build\reference-manifest.json</TalkyReferenceManifest>
     <TalkyPowerShellExecutable Condition=" '$(TalkyPowerShellExecutable)' == '' ">pwsh</TalkyPowerShellExecutable>
     <TalkyMsBuildExecutable>$(MSBuildToolsPath)\MSBuild.exe</TalkyMsBuildExecutable>
     <CscToolExe Condition=" '$(CscToolExe)' == '' ">csc.exe</CscToolExe>
@@ -29,6 +29,18 @@
     <TalkyRequestedDeploymentLane Condition=" '$(TalkyRequestedDeploymentLane)' == '' ">Release</TalkyRequestedDeploymentLane>
   </PropertyGroup>
 
+  <!-- Only the beta plugin opts in. Generate a compile reference from the stock server
+       assembly; never overwrite or copy the publicized assembly to the server. -->
+  <Target Name="TalkyGeneratePublicizedGameReference"
+          BeforeTargets="ResolveAssemblyReferences;TalkyVerifyPinnedReferences"
+          Condition=" '$(TalkyGeneratePublicizedGameReference)' == 'true' "
+          Inputs="$(ScpSlManagedDir)\Northwood.SCPSL.dll;$(TalkyRepositoryRoot)\build\ReferencePublicizer\Program.cs;$(TalkyRepositoryRoot)\build\ReferencePublicizer\ReferencePublicizer.csproj;$(TalkyRepositoryRoot)\Directory.Build.props"
+          Outputs="$(TalkyPublicizedGameDir)\Northwood.SCPSL.dll">
+    <Error Condition=" !Exists('$(ScpSlManagedDir)\Northwood.SCPSL.dll') "
+           Text="The SCP:SL 15.0 game assembly is missing: $(ScpSlManagedDir)\Northwood.SCPSL.dll. Set ScpSlManagedDir to the beta server's SCPSL_Data\Managed directory." />
+    <Exec Command="dotnet run --project &quot;$(TalkyRepositoryRoot)\build\ReferencePublicizer\ReferencePublicizer.csproj&quot; --configuration Release --no-launch-profile -- &quot;$(ScpSlManagedDir)\Northwood.SCPSL.dll&quot; &quot;$(TalkyPublicizedGameDir)\Northwood.SCPSL.dll&quot;" />
+  </Target>
+
   <Target Name="TalkyVerifyPinnedReferences"
           BeforeTargets="ResolveAssemblyReferences"
           Condition=" '$(TalkyVerifyReferences)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' != 'false' ">
@@ -38,7 +50,7 @@
            Text="ScpSlManagedDir is required. Set /p:ScpSlManagedDir=... or SCPSL_MANAGED_DIR." />
     <Error Condition=" '$(TalkyRequireGameReferences)' == 'true' and '$(ExiledDependenciesDir)' == '' "
            Text="ExiledDependenciesDir is required. Set /p:ExiledDependenciesDir=... or EXILED_DEPENDENCIES_DIR." />
-    <Exec Command="&quot;$(TalkyPowerShellExecutable)&quot; -NoProfile -NonInteractive -File &quot;$(TalkyRepositoryRoot)\build\verify-references.ps1&quot; -ManifestPath &quot;$(TalkyReferenceManifest)&quot; -ProjectPath &quot;$(MSBuildProjectFullPath)&quot; -RepositoryRoot &quot;$(TalkyRepositoryRoot)&quot; -ScpSlManagedDir &quot;$(ScpSlManagedDir)&quot; -ExiledDependenciesDir &quot;$(ExiledDependenciesDir)&quot; -MSBuildPath &quot;$(TalkyMsBuildExecutable)&quot; -CscPath &quot;$(TalkyCscExecutable)&quot; $(_TalkyToolchainVerificationArgument)" />
+    <Exec Command="&quot;$(TalkyPowerShellExecutable)&quot; -NoProfile -NonInteractive -File &quot;$(TalkyRepositoryRoot)\build\verify-references.ps1&quot; -ManifestPath &quot;$(TalkyReferenceManifest)&quot; -TalkyExiledReferenceDir &quot;$(TalkyExiledReferenceDir)&quot; -TalkyPublicizedAssembly &quot;$(TalkyPublicizedAssembly)&quot; -TalkyPublicizedGameDir &quot;$(TalkyPublicizedGameDir)&quot; -ProjectPath &quot;$(MSBuildProjectFullPath)&quot; -RepositoryRoot &quot;$(TalkyRepositoryRoot)&quot; -ScpSlManagedDir &quot;$(ScpSlManagedDir)&quot; -ExiledDependenciesDir &quot;$(ExiledDependenciesDir)&quot; -MSBuildPath &quot;$(TalkyMsBuildExecutable)&quot; -CscPath &quot;$(TalkyCscExecutable)&quot; $(_TalkyToolchainVerificationArgument)" />
   </Target>
 
   <Target Name="TalkyRejectCopyLocalReferences"
@@ -127,7 +139,7 @@
            Text="ScpSlManagedDir is required to re-verify the pinned runtime before deployment." />
     <Error Condition=" '$(ExiledDependenciesDir)' == '' "
            Text="ExiledDependenciesDir is required to re-verify the pinned runtime before deployment." />
-    <Exec Command="&quot;$(TalkyPowerShellExecutable)&quot; -NoProfile -NonInteractive -File &quot;$(TalkyRepositoryRoot)\build\verify-references.ps1&quot; -ManifestPath &quot;$(TalkyReferenceManifest)&quot; -RepositoryRoot &quot;$(TalkyRepositoryRoot)&quot; -ScpSlManagedDir &quot;$(ScpSlManagedDir)&quot; -ExiledDependenciesDir &quot;$(ExiledDependenciesDir)&quot; -MSBuildPath &quot;$(TalkyMsBuildExecutable)&quot; -CscPath &quot;$(TalkyCscExecutable)&quot; -VerifyPackageSignature -VerifyPackageOrigins" />
+    <Exec Command="&quot;$(TalkyPowerShellExecutable)&quot; -NoProfile -NonInteractive -File &quot;$(TalkyRepositoryRoot)\build\verify-references.ps1&quot; -ManifestPath &quot;$(TalkyReferenceManifest)&quot; -RepositoryRoot &quot;$(TalkyRepositoryRoot)&quot; -ScpSlManagedDir &quot;$(ScpSlManagedDir)&quot; -TalkyPublicizedGameDir &quot;$(TalkyPublicizedGameDir)&quot; -ExiledDependenciesDir &quot;$(ExiledDependenciesDir)&quot; -MSBuildPath &quot;$(TalkyMsBuildExecutable)&quot; -CscPath &quot;$(TalkyCscExecutable)&quot; -VerifyPackageSignature -VerifyPackageOrigins" />
     <Exec Command="&quot;$(TalkyPowerShellExecutable)&quot; -NoProfile -NonInteractive -File &quot;$(TalkyRepositoryRoot)\build\validate-package.ps1&quot; -PackageDirectory &quot;$(ValidatedPackageDir)&quot; -Configuration &quot;$(Configuration)&quot; -RepositoryRoot &quot;$(TalkyRepositoryRoot)&quot;" />
     <ItemGroup>
       <_TalkyValidatedDeployArtifact Include="$(ValidatedPackageDir)\$(TalkyExpectedArtifactName)" />

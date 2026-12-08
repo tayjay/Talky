@@ -12,6 +12,12 @@ param(
 
     [string] $ExiledDependenciesDir,
 
+    [string] $TalkyExiledReferenceDir,
+
+    [string] $TalkyPublicizedAssembly,
+
+    [string] $TalkyPublicizedGameDir,
+
     [Parameter(Mandatory = $true)]
     [string] $MSBuildPath,
 
@@ -68,6 +74,13 @@ function Get-ReferencePath {
 
             return Get-FullPath -BasePath $ExiledDependenciesDir -ChildPath ([string] $Reference.path)
         }
+        'publicizedGame' {
+            if ([string]::IsNullOrWhiteSpace($TalkyPublicizedGameDir)) {
+                throw "TalkyPublicizedGameDir is required to verify '$($Reference.id)'."
+            }
+
+            return Get-FullPath -BasePath $TalkyPublicizedGameDir -ChildPath ([string] $Reference.path)
+        }
         default {
             throw "Unknown reference source '$($Reference.source)' for '$($Reference.id)'."
         }
@@ -82,6 +95,16 @@ function Get-ProjectHintIdentity {
 
     $scpslPrefix = '$(ScpSlManagedDir)'
     $exiledPrefix = '$(ExiledDependenciesDir)'
+    $publicizedPrefix = '$(TalkyPublicizedGameDir)'
+
+    if ($HintPath.StartsWith($publicizedPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        if ([string]::IsNullOrWhiteSpace($TalkyPublicizedGameDir)) {
+            throw "Project reference '$HintPath' requires TalkyPublicizedGameDir."
+        }
+
+        $relative = $HintPath.Substring($publicizedPrefix.Length).TrimStart('\', '/')
+        return [pscustomobject]@{ Source = 'publicizedGame'; Path = Get-NormalizedRelativePath $relative }
+    }
 
     if ($HintPath.StartsWith($scpslPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
         if ([string]::IsNullOrWhiteSpace($ScpSlManagedDir)) {
@@ -101,6 +124,18 @@ function Get-ProjectHintIdentity {
         return [pscustomobject]@{ Source = 'exiledDependencies'; Path = Get-NormalizedRelativePath $relative }
     }
 
+    if ($HintPath -eq '$(TalkyPublicizedAssembly)') {
+        $HintPath = if ([string]::IsNullOrWhiteSpace($TalkyPublicizedAssembly)) {
+            Join-Path $script:RepositoryRootFull 'packages\ExMod.Exiled.9.15.2\lib\net48\Assembly-CSharp-Publicized.dll'
+        } else { $TalkyPublicizedAssembly }
+    }
+    $talkyExiledPrefix = '$(TalkyExiledReferenceDir)'
+    if ($HintPath.StartsWith($talkyExiledPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $referenceRoot = if ([string]::IsNullOrWhiteSpace($TalkyExiledReferenceDir)) {
+            Join-Path $script:RepositoryRootFull 'packages\ExMod.Exiled.9.15.2\lib\net48'
+        } else { $TalkyExiledReferenceDir }
+        $HintPath = Join-Path $referenceRoot ($HintPath.Substring($talkyExiledPrefix.Length).TrimStart('\', '/'))
+    }
     if ($HintPath.Contains('$(')) {
         throw "Unsupported MSBuild property in reference HintPath '$HintPath'."
     }
@@ -415,6 +450,35 @@ if (-not [string]::IsNullOrWhiteSpace($ProjectPath)) {
 
     $referencesToVerify = @($selectedReferences)
 }
+
+# A generated compile reference also pins its stock input. Check the input even when
+# only the generated DLL appears in the project's HintPaths.
+$expandedReferences = [System.Collections.Generic.List[object]]::new()
+foreach ($reference in $referencesToVerify) {
+    $expandedReferences.Add($reference)
+}
+for ($index = 0; $index -lt $expandedReferences.Count; $index++) {
+    $reference = $expandedReferences[$index]
+    $hasSource = $null -ne $reference.PSObject.Properties['derivedFrom']
+    if ($reference.source -eq 'publicizedGame' -and -not $hasSource) {
+        throw "Publicized reference '$($reference.id)' must identify its pinned stock input with derivedFrom."
+    }
+    if (-not $hasSource) {
+        continue
+    }
+
+    $sourceMatches = @($allReferences | Where-Object { $_.id -eq [string] $reference.derivedFrom })
+    if ($sourceMatches.Count -ne 1) {
+        throw "Reference '$($reference.id)' has an unpinned or ambiguous derivedFrom input '$($reference.derivedFrom)'."
+    }
+    if ($reference.source -eq 'publicizedGame' -and $sourceMatches[0].source -ne 'scpslManaged') {
+        throw "Publicized reference '$($reference.id)' must derive from a stock scpslManaged reference."
+    }
+    if (-not ($expandedReferences | Where-Object { $_.id -eq $sourceMatches[0].id })) {
+        $expandedReferences.Add($sourceMatches[0])
+    }
+}
+$referencesToVerify = @($expandedReferences)
 
 foreach ($reference in $referencesToVerify) {
     $path = Get-ReferencePath $reference

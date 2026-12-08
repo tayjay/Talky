@@ -12,6 +12,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Talky.Benchmarks", "Talky.B
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Talky.PatchTests", "Talky.PatchTests\Talky.PatchTests.csproj", "{A1B2C3D4-0005-4000-8000-000000000005}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Talky.AudioTests", "Talky.AudioTests\Talky.AudioTests.csproj", "{A1B2C3D4-0007-4000-8000-000000000007}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -55,5 +57,11 @@ Global
 		{A1B2C3D4-0005-4000-8000-000000000005}.Release|x64.Build.0 = Release|x64
 		{A1B2C3D4-0005-4000-8000-000000000005}.EXILED|x64.ActiveCfg = EXILED|x64
 		{A1B2C3D4-0005-4000-8000-000000000005}.EXILED|x64.Build.0 = EXILED|x64
+		{A1B2C3D4-0007-4000-8000-000000000007}.Debug|x64.ActiveCfg = Debug|x64
+		{A1B2C3D4-0007-4000-8000-000000000007}.Debug|x64.Build.0 = Debug|x64
+		{A1B2C3D4-0007-4000-8000-000000000007}.Release|x64.ActiveCfg = Release|x64
+		{A1B2C3D4-0007-4000-8000-000000000007}.Release|x64.Build.0 = Release|x64
+		{A1B2C3D4-0007-4000-8000-000000000007}.EXILED|x64.ActiveCfg = EXILED|x64
+		{A1B2C3D4-0007-4000-8000-000000000007}.EXILED|x64.Build.0 = EXILED|x64
 	EndGlobalSection
 EndGlobal

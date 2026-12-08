@@ -10,6 +10,44 @@ you touch plugin registration, the EXILED shim, the Harmony bridge, or the build
 
 ## Prerequisites
 
+### SCP:SL 15.0 public beta references
+
+`Talky/Talky.csproj` now defaults to
+`E:\Projects\AnomalyLabs\Server\scpsl-15_0_public-beta\SCPSL_Data\Managed`.
+An explicit `ScpSlManagedDir` or `SCPSL_MANAGED_DIR` still overrides that default;
+update Rider's `ScpSlManagedDir` custom global property if it names an older server.
+All game and Unity references in the plugin use this directory, except the generated
+publicized copy of `Northwood.SCPSL.dll`.
+
+The plugin uses `build/reference-manifest.scpsl-15.0.json` for beta reference hashes.
+The legacy manifest and EXILED project remain unchanged. EXILED's old
+`Assembly-CSharp-Publicized.dll` is not a game reference of the beta plugin project.
+This is a reference migration, not a claim of 15.0 runtime or EXILED compatibility.
+
+Before resolving references, MSBuild runs `build/ReferencePublicizer` when its inputs
+change. This requires a .NET 8 SDK or newer and restores Mono.Cecil 0.11.6. The tool
+writes `artifacts/references/scpsl-15.0/Northwood.SCPSL.dll`, preserving the assembly
+identity and leaving the stock server file unchanged. Generated references have
+`Private=false` and must not be deployed. The manifest verifies both the generated
+reference and its stock source, so a new beta build requires deliberately updating
+the beta pins.
+
+Talky previously consumed EXILED's prebuilt publicized reference. The local
+`E:\Projects\SCPSL\Publicizer` utility was another way to generate one. The new tool
+reuses the workflow from Anomaly's `tools/ReferencePublicizer`; it also avoids exposing
+same-named event backing fields, which would make C# event access ambiguous.
+
+To check the beta plugin separately from the legacy patch-test project:
+
+```powershell
+msbuild Talky/Talky.csproj /p:Configuration=Release /p:Platform=x64 /p:DeployPlugin=false /p:ExiledDependenciesDir="$env:APPDATA\EXILED\Plugins\dependencies"
+```
+
+The existing EXILED shim build is retained. Its compatibility with 15.0 and the
+legacy package/release qualification workflow are outside this reference update.
+
+### Legacy release prerequisites
+
 The build resolves game and EXILED assemblies from two directories. Supply them as MSBuild
 properties, environment variables, or (in Rider) solution-level custom global properties:
 
@@ -86,8 +124,35 @@ the guard that tells you when they drift apart.
 
 ### Direct game-member access
 
+`Talky.AudioTests` exercises the native decoder with the server's existing x64 `libopus-0.dll`.
+Copy that library beside `Talky.AudioTests/bin/Release/Talky.AudioTests.exe`, then run the
+executable on .NET Framework or amd64 Mono. It covers packet duration through 120 ms,
+aggregate frames, compressed inputs above 512 bytes, stereo input, malformed and zero-frame
+packets followed by valid speech, error messages, independent streams, and disposal.
+The native library is a local test input and is not included in plugin output.
+
+`Talky.PatchTests` also requires that library on the native DLL search path. It exercises
+real tracker decoding after malformed packets, native-initialization backoff and recovery,
+one diagnostic per failure incident, and cancelled voice-event admission. PCM fixtures verify
+that calibration observes exact 4800-sample windows independently of packet boundaries,
+including six windows from five 120 ms packets, while preserving the continuity-gap reset.
+They also verify that a long batch's audible prefix survives a silent tail and that authored
+feed ownership callbacks cannot commit a consumed clock without presenting the accepted PCM.
+
+```powershell
+$env:PATH = (Resolve-Path Talky.AudioTests/bin/Release).Path + ';' + $env:PATH
+& Talky.AudioTests/bin/Release/Talky.AudioTests.exe
+& Talky.PatchTests/bin/Release/Talky.PatchTests.exe (Get-Location).Path $env:SCPSL_MANAGED_DIR $env:EXILED_DEPENDENCIES_DIR
+```
+
+Voice batches longer than the 100 ms smoothing window retain the highest rolling-window
+energy reached within that batch for its presentation update, rather than only its silent
+tail. This is a signal envelope, not an audio playback queue; live client timing and
+animation still require the server verification below.
+
 Production projects compile with `AllowUnsafeBlocks=true` (`/unsafe`) against the pinned
-publicized game reference. Decoder and overlay accesses use direct game members. Metadata
+publicized game reference. Overlay accesses use direct game members. Voice analysis uses an
+owned native decoder with a 5760-sample output buffer. Metadata
 binding is retained for optional
 assemblies and Harmony/CedMod integration, but production assemblies must not import reflective
 member reads, writes, or invocation. Test fixtures use metadata to inspect and isolate runtime
@@ -100,7 +165,8 @@ pwsh -File build/test-mono-access.ps1 -MonoRuntimePath <server>\MonoBleedingEdge
 pwsh -File build/test-mono-harmony-load.ps1 -MonoRuntimePath <server>\MonoBleedingEdge\EmbedRuntime\mono-2.0-bdwgc.dll -ScpSlManagedDir <server>\SCPSL_Data\Managed -ExiledDependenciesDir <dependencies> -CscPath <Roslyn>\csc.exe
 ```
 
-The raw-PE check verifies the shipped decoder and grab-animation member accesses without
+The raw-PE check verifies shipped decoder ownership, capacity, lifecycle calls, and
+grab-animation member accesses without
 asking the desktop CLR to load Unity interface implementations. The Mono access probe uses
 the [Mono embedding API](https://www.mono-project.com/docs/advanced/embedding/) in a separate
 process to qualify direct access to stock game members with the production compiler flags. It does not
