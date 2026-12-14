@@ -85,7 +85,7 @@ public sealed class PerformanceConfig
     public int MinimumFaceHz { get; set; } = 15;
 
     [Description("Seconds between aggregate performance summaries. Zero disables periodic summaries.")]
-    public int SummaryLogIntervalSeconds { get; set; } = 300;
+    public int SummaryLogIntervalSeconds { get; set; } = 0;
 
     public PerformanceConfig Clone()
     {

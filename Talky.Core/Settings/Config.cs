@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Text;
 using Talky.Performance;
+using YamlDotNet.Serialization;
 
 namespace Talky.Settings;
 
@@ -60,8 +61,21 @@ public class Config
     [Description("Should Spectators see client-side head movements? Default is false.")]
     public bool EnabledSpectatorHeadMovements { get; set; } = false;
 
-    [Description("Prefer structurally validated Harmony look-sync patches. When enabled, an incompatible method shape fails closed instead of entering the legacy return-valued RoleSyncEvent path. Set false only to opt into that interoperability-limited fallback. Default is true.")]
-    public bool PreferHarmonyLookSync { get; set; } = true;
+    // Accept the retired key on upgrade without writing it back into new configurations.
+    // EXILED copies the deserialized object's public properties into its live config.
+    [YamlIgnore]
+    public bool LegacyLookSyncRequested { get; set; }
+
+    [YamlMember(DefaultValuesHandling = DefaultValuesHandling.OmitNull)]
+    public bool? PreferHarmonyLookSync
+    {
+        get => null;
+        set
+        {
+            if (value.HasValue)
+                LegacyLookSyncRequested = !value.Value;
+        }
+    }
 
     [Description("Performance profiling and automatic quality controls.")]
     public PerformanceConfig Performance { get; set; } = new PerformanceConfig();
@@ -99,6 +113,12 @@ public static class TalkyConfigValidator
 
         int corrections = 0;
         StringBuilder summary = null;
+        if (config.LegacyLookSyncRequested)
+        {
+            config.LegacyLookSyncRequested = false;
+            AddCorrection(ref summary, ref corrections,
+                "prefer_harmony_look_sync=false is obsolete. Head movement now requires Harmony");
+        }
 
         config.LowDbThreshold = ClampFinite(
             config.LowDbThreshold,

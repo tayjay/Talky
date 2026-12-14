@@ -6,52 +6,28 @@ namespace Talky.Performance;
 
 public readonly struct MetricSnapshot
 {
-    public const int ReliablePercentileSampleCount = 100;
-    internal MetricSnapshot(
-        long callCount,
-        long sampleCount,
-        double estimatedTotalMilliseconds,
-        double averageMilliseconds,
-        double p50Milliseconds,
-        double p95Milliseconds,
-        double p99Milliseconds,
-        double maxMilliseconds)
+    internal MetricSnapshot(long calls, long samples, double estimatedTotalMilliseconds)
     {
-        CallCount = callCount;
-        SampleCount = sampleCount;
+        CallCount = calls;
+        SampleCount = samples;
         EstimatedTotalMilliseconds = estimatedTotalMilliseconds;
-        AverageMilliseconds = averageMilliseconds;
-        P50Milliseconds = p50Milliseconds;
-        P95Milliseconds = p95Milliseconds;
-        P99Milliseconds = p99Milliseconds;
-        MaxMilliseconds = maxMilliseconds;
     }
 
     public long CallCount { get; }
     public long SampleCount { get; }
     public double EstimatedTotalMilliseconds { get; }
-    public double AverageMilliseconds { get; }
-    public double P50Milliseconds { get; }
-    public double P95Milliseconds { get; }
-    public double P99Milliseconds { get; }
-    public double MaxMilliseconds { get; }
-    public bool PercentilesLowConfidence => SampleCount < ReliablePercentileSampleCount;
 }
 
 /// <summary>
-/// Exposes a completed profiler window backed by a reusable history slot.
+/// Exposes a completed profiler window backed by a buffer reused after the next close.
 /// </summary>
 public sealed class PerformanceWindow
 {
-    internal const int HistogramBucketCount = 64;
     internal const int FrameHistogramBucketCount = 640;
 
     private readonly long[] _metricCalls = new long[(int)PerformanceMetric.Count];
     private readonly long[] _metricSamples = new long[(int)PerformanceMetric.Count];
     private readonly long[] _metricTicks = new long[(int)PerformanceMetric.Count];
-    private readonly long[] _metricMaximumTicks = new long[(int)PerformanceMetric.Count];
-    private readonly long[] _metricHistogram =
-        new long[(int)PerformanceMetric.Count * HistogramBucketCount];
     private readonly long[] _counters = new long[(int)PerformanceCounter.Count];
     private readonly long[] _frameHistogram = new long[FrameHistogramBucketCount];
 
@@ -83,9 +59,7 @@ public sealed class PerformanceWindow
             double total = 0d;
             for (int i = 0; i < (int)PerformanceMetric.Count; i++)
             {
-                PerformanceMetric metric = (PerformanceMetric)i;
-                if (CountsTowardTalkyBudget(metric))
-                    total += GetMetric(metric).EstimatedTotalMilliseconds;
+                total += GetMetric((PerformanceMetric)i).EstimatedTotalMilliseconds;
             }
 
             return total;
@@ -105,17 +79,7 @@ public sealed class PerformanceWindow
         long samples = _metricSamples[index];
         long ticks = _metricTicks[index];
         double estimatedTicks = samples == 0 ? 0d : ticks * (calls / (double)samples);
-        double averageTicks = samples == 0 ? 0d : ticks / (double)samples;
-
-        return new MetricSnapshot(
-            calls,
-            samples,
-            TicksToMilliseconds(estimatedTicks),
-            TicksToMilliseconds(averageTicks),
-            MetricPercentileMilliseconds(index, samples, 0.50d),
-            MetricPercentileMilliseconds(index, samples, 0.95d),
-            MetricPercentileMilliseconds(index, samples, 0.99d),
-            TicksToMilliseconds(_metricMaximumTicks[index]));
+        return new MetricSnapshot(calls, samples, TicksToMilliseconds(estimatedTicks));
     }
 
     public long GetCounter(PerformanceCounter counter)
@@ -123,22 +87,11 @@ public sealed class PerformanceWindow
         return _counters[CounterIndex(counter)];
     }
 
-    public static bool CountsTowardTalkyBudget(PerformanceMetric metric)
-    {
-        int index = (int)metric;
-        if (index < 0 || index >= (int)PerformanceMetric.Count)
-            return false;
-
-        return PerformanceMetricCatalog.CountsTowardTalkyBudget(metric);
-    }
-
     internal void Clear(long startTimestamp)
     {
         Array.Clear(_metricCalls, 0, _metricCalls.Length);
         Array.Clear(_metricSamples, 0, _metricSamples.Length);
         Array.Clear(_metricTicks, 0, _metricTicks.Length);
-        Array.Clear(_metricMaximumTicks, 0, _metricMaximumTicks.Length);
-        Array.Clear(_metricHistogram, 0, _metricHistogram.Length);
         Array.Clear(_counters, 0, _counters.Length);
         Array.Clear(_frameHistogram, 0, _frameHistogram.Length);
         StartTimestamp = startTimestamp;
@@ -167,11 +120,6 @@ public sealed class PerformanceWindow
 
         _metricSamples[metricIndex]++;
         _metricTicks[metricIndex] += elapsedTicks;
-        if (elapsedTicks > _metricMaximumTicks[metricIndex])
-            _metricMaximumTicks[metricIndex] = elapsedTicks;
-
-        int bucket = DurationHistogram.BucketForTicks(elapsedTicks, _frequency);
-        _metricHistogram[metricIndex * HistogramBucketCount + bucket]++;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -196,36 +144,6 @@ public sealed class PerformanceWindow
     {
         for (int i = 0; i < FrameHistogramBucketCount; i++)
             destination[i] += _frameHistogram[i];
-    }
-
-    internal void AccumulateMetricHistogram(int metricIndex, long[] destination)
-    {
-        if (destination == null)
-            throw new ArgumentNullException(nameof(destination));
-        if (destination.Length < (int)PerformanceMetric.Count * HistogramBucketCount)
-            throw new ArgumentException("Metric histogram destination is too small.", nameof(destination));
-
-        int baseIndex = metricIndex * HistogramBucketCount;
-        for (int bucket = 0; bucket < HistogramBucketCount; bucket++)
-            destination[baseIndex + bucket] += _metricHistogram[baseIndex + bucket];
-    }
-
-    private double MetricPercentileMilliseconds(int metricIndex, long samples, double percentile)
-    {
-        if (samples == 0)
-            return 0d;
-
-        long target = (long)Math.Ceiling(samples * percentile);
-        long cumulative = 0;
-        int baseIndex = metricIndex * HistogramBucketCount;
-        for (int bucket = 0; bucket < HistogramBucketCount; bucket++)
-        {
-            cumulative += _metricHistogram[baseIndex + bucket];
-            if (cumulative >= target)
-                return DurationHistogram.BucketUpperMilliseconds(bucket);
-        }
-
-        return TicksToMilliseconds(_metricMaximumTicks[metricIndex]);
     }
 
     private double FramePercentile(double percentile)
@@ -346,43 +264,31 @@ public sealed class PerformanceProfiler
     private int _windowGeneration;
     private PerformanceWindow _latestCompleted;
 
-    public PerformanceProfiler(int windowSeconds = 2, int historySeconds = 60)
-        : this(windowSeconds, historySeconds, Stopwatch.Frequency, Stopwatch.GetTimestamp())
+    public PerformanceProfiler(int windowSeconds = 2)
+        : this(windowSeconds, Stopwatch.Frequency, Stopwatch.GetTimestamp())
     {
     }
 
     public PerformanceProfiler(
         int windowSeconds,
-        int historySeconds,
         long timestampFrequency,
         long initialTimestamp)
     {
         if (windowSeconds <= 0)
             throw new ArgumentOutOfRangeException(nameof(windowSeconds));
-        if (historySeconds < windowSeconds)
-            throw new ArgumentOutOfRangeException(nameof(historySeconds));
         if (timestampFrequency <= 0)
             throw new ArgumentOutOfRangeException(nameof(timestampFrequency));
 
         _frequency = timestampFrequency;
         _windowTicks = checked(timestampFrequency * (long)windowSeconds);
         WindowSeconds = windowSeconds;
-        HistorySeconds = historySeconds;
-
-        int completedCapacity = (int)Math.Max(
-            1L,
-            ((long)historySeconds + windowSeconds - 1L) / windowSeconds);
-        // Reserve one active slot while completed history remains readable.
-        _windows = new PerformanceWindow[completedCapacity + 1];
-        for (int i = 0; i < _windows.Length; i++)
-            _windows[i] = new PerformanceWindow(timestampFrequency);
-
+        // The governor consumes each window synchronously. Only the active and last completed
+        // windows need separate storage, regardless of the evaluation interval.
+        _windows = new[] { new PerformanceWindow(timestampFrequency), new PerformanceWindow(timestampFrequency) };
         Reset(initialTimestamp);
     }
 
     public int WindowSeconds { get; }
-    public int HistorySeconds { get; }
-    public int HistoryCapacity => _windows.Length - 1;
     public long TimestampFrequency => _frequency;
     public PerformanceWindow LatestCompleted => _latestCompleted;
 
@@ -472,29 +378,10 @@ public sealed class PerformanceProfiler
         _latestCompleted = active;
         window = active;
 
-        _activeIndex++;
-        if (_activeIndex == _windows.Length)
-            _activeIndex = 0;
+        _activeIndex ^= 1;
         _windowGeneration++;
-        PerformanceWindow next = _windows[_activeIndex];
-        next.Clear(timestamp);
+        _windows[_activeIndex].Clear(timestamp);
         return true;
-    }
-
-    public PerformanceWindow GetCompletedWindow(int age)
-    {
-        if (age < 0 || age >= HistoryCapacity || _latestCompleted == null)
-            return null;
-
-        int latestIndex = _activeIndex - 1;
-        if (latestIndex < 0)
-            latestIndex += _windows.Length;
-        int index = latestIndex - age;
-        while (index < 0)
-            index += _windows.Length;
-
-        PerformanceWindow value = _windows[index];
-        return value.EndTimestamp == 0 ? null : value;
     }
 
     public void Reset()
@@ -528,39 +415,6 @@ public sealed class PerformanceProfiler
         if (index < 0 || index >= (int)PerformanceCounter.Count)
             throw new ArgumentOutOfRangeException(nameof(counter));
         return index;
-    }
-}
-
-internal static class DurationHistogram
-{
-    public static int BucketForTicks(long ticks, long frequency)
-    {
-        if (ticks <= 0)
-            return 0;
-
-        double nanosecondsDouble = ticks * (1000000000d / frequency);
-        ulong nanoseconds = nanosecondsDouble >= ulong.MaxValue
-            ? ulong.MaxValue
-            : (ulong)Math.Ceiling(nanosecondsDouble);
-
-        int bucket = 0;
-        while (nanoseconds > 1UL && bucket < PerformanceWindow.HistogramBucketCount - 1)
-        {
-            nanoseconds >>= 1;
-            bucket++;
-        }
-
-        return bucket;
-    }
-
-    public static double BucketUpperMilliseconds(int bucket)
-    {
-        if (bucket <= 0)
-            return 0.000001d;
-        if (bucket >= 62)
-            return double.MaxValue;
-
-        return Math.Pow(2d, bucket + 1) / 1000000d;
     }
 }
 

@@ -30,7 +30,6 @@
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="AuthoredPcmStreamTests.cs" />
     <Compile Include="CedModCompatibilityTests.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="RollingSpeechPercentilesTests.cs" />

@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using InventorySystem.Items;
 using InventorySystem.Items.Firearms;
 using InventorySystem.Items.Firearms.Modules;
-using Stopwatch = System.Diagnostics.Stopwatch;
 using LabApi.Features.Wrappers;
 using PlayerRoles.FirstPersonControl;
 using Talky.Performance;
@@ -67,10 +66,8 @@ public sealed class LookOverride : MonoBehaviour
     internal FpcMouseLook GetSerializedMouseLook(
         FpcMouseLook liveMouseLook,
         FirstPersonMovementModule movement,
-        Vector2 offset,
-        out bool allocated)
+        Vector2 offset)
     {
-        allocated = false;
         if (_disposed || liveMouseLook == null || movement == null)
         {
             return liveMouseLook;
@@ -93,7 +90,6 @@ public sealed class LookOverride : MonoBehaviour
         {
             _serializedMouseLook = new FpcMouseLook(hub, movement);
             _serializedMovement = movement;
-            allocated = true;
         }
 
         _serializedMouseLook.CurrentHorizontal = horizontal;
@@ -198,26 +194,6 @@ public sealed class LookOverride : MonoBehaviour
         bool calculateGlance,
         TalkyRuntimePolicy policy)
     {
-        return TickLook(
-            now,
-            deltaTime,
-            recentSpeakers,
-            calculateGlance,
-            policy,
-            false,
-            out _);
-    }
-
-    internal int TickLook(
-        float now,
-        float deltaTime,
-        List<SpeechTracker> recentSpeakers,
-        bool calculateGlance,
-        TalkyRuntimePolicy policy,
-        bool measureGlance,
-        out long glanceDurationTicks)
-    {
-        glanceDurationTicks = 0L;
         _glanceSelectedOnLastTick = false;
         if (_disposed || _player == null || policy == null)
             return 0;
@@ -251,8 +227,7 @@ public sealed class LookOverride : MonoBehaviour
             return 0;
         }
 
-        bool authored = _speechTracker?.AuthoredSession != null;
-        if (!authored && role.FpcModule.Motor.RotationDetected)
+        if (role.FpcModule.Motor.RotationDetected)
         {
             Plugin.Instance?.PerformanceMonitor?.Count(
                 PerformanceCounter.ManualLookDetections);
@@ -263,7 +238,7 @@ public sealed class LookOverride : MonoBehaviour
             return 0;
         }
 
-        if (!authored && now - LastManualLookTime < 1f)
+        if (now - LastManualLookTime < 1f)
         {
             Plugin.Instance?.PerformanceMonitor?.Count(
                 PerformanceCounter.ManualLookSuppressedTicks);
@@ -276,29 +251,14 @@ public sealed class LookOverride : MonoBehaviour
             CalculateSpeechHeadBob(now);
 
         int glanceCandidates = 0;
-        if (authored || !policy.EnableGlancing)
+        if (!policy.EnableGlancing)
         {
             _glanceOffset = Vector2.zero;
         }
         else if (calculateGlance)
         {
             _glanceOffset = Vector2.zero;
-            if (measureGlance)
-            {
-                long glanceStarted = Stopwatch.GetTimestamp();
-                try
-                {
-                    glanceCandidates = CalculateGlanceLook(recentSpeakers, now);
-                }
-                finally
-                {
-                    glanceDurationTicks = Stopwatch.GetTimestamp() - glanceStarted;
-                }
-            }
-            else
-            {
-                glanceCandidates = CalculateGlanceLook(recentSpeakers, now);
-            }
+            glanceCandidates = CalculateGlanceLook(recentSpeakers, now);
         }
 
         Vector2 goal = GetLookGoal();
@@ -335,7 +295,7 @@ public sealed class LookOverride : MonoBehaviour
     public void CauseReact(float damage)
     {
         Config config = TalkyConfig;
-        if (_disposed || _speechTracker?.AuthoredSession != null || config == null ||
+        if (_disposed || config == null ||
             Plugin.Instance?.Runtime?.IsEnabled != true ||
             Plugin.Instance.Runtime.Policy.EnableHeadMotion != true)
             return;
@@ -526,7 +486,7 @@ public sealed class LookOverride : MonoBehaviour
         for (int i = 0; i < recentSpeakers.Count; i++)
         {
             SpeechTracker tracker = recentSpeakers[i];
-            if (tracker == null || tracker.AuthoredSession != null || tracker.Player == null ||
+            if (tracker == null || tracker.Player == null ||
                 tracker.Player.NetworkId == viewerNetworkId ||
                 !tracker.HasGlanceSnapshot ||
                 !tracker.WasRecentlySpeaking(now, config.GlanceMaxDuration))

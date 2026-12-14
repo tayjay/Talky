@@ -7,10 +7,10 @@ param(
     [Parameter(Mandatory = $true)]
     [string] $ScpSlManagedDir,
 
-    [string] $RuntimeAssemblyCSharpPath,
+    [string] $RuntimeGameAssemblyPath,
 
     [Parameter(Mandatory = $true)]
-    [string] $ExiledDependenciesDir,
+    [Alias('ExiledDependenciesDir')][string] $HarmonyDir,
 
     [Parameter(Mandatory = $true)]
     [string] $MSBuildPath,
@@ -22,6 +22,8 @@ param(
     [string] $OutputRoot,
 
     [switch] $IncludePdb,
+
+    [switch] $RequireIndependentCoverage,
 
     [switch] $AllowDirty
 )
@@ -179,14 +181,14 @@ function Get-TopLevelDirectoryIdentity {
 }
 
 $repositoryRootFull = [System.IO.Path]::GetFullPath($RepositoryRoot)
-$runtimeAssemblyCSharpFull = if ([string]::IsNullOrWhiteSpace($RuntimeAssemblyCSharpPath)) {
-    [System.IO.Path]::GetFullPath((Join-Path $ScpSlManagedDir 'Assembly-CSharp.dll'))
+$runtimeGameAssemblyFull = if ([string]::IsNullOrWhiteSpace($RuntimeGameAssemblyPath)) {
+    [System.IO.Path]::GetFullPath((Join-Path $ScpSlManagedDir 'Northwood.SCPSL.dll'))
 }
 else {
-    [System.IO.Path]::GetFullPath($RuntimeAssemblyCSharpPath)
+    [System.IO.Path]::GetFullPath($RuntimeGameAssemblyPath)
 }
-if (-not (Test-Path -LiteralPath $runtimeAssemblyCSharpFull -PathType Leaf)) {
-    throw "The supplied runtime Assembly-CSharp patch target is missing: '$runtimeAssemblyCSharpFull'."
+if (-not (Test-Path -LiteralPath $runtimeGameAssemblyFull -PathType Leaf)) {
+    throw "The supplied runtime Northwood.SCPSL patch target is missing: '$runtimeGameAssemblyFull'."
 }
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     $OutputRoot = Join-Path $repositoryRootFull 'artifacts'
@@ -200,7 +202,7 @@ $cscFullPath = [System.IO.Path]::GetFullPath($CscPath)
 
 $manifestPath = Join-Path $repositoryRootFull 'build\reference-manifest.json'
 $verifyScript = Join-Path $repositoryRootFull 'build\verify-references.ps1'
-& $verifyScript -ManifestPath $manifestPath -RepositoryRoot $repositoryRootFull -ScpSlManagedDir $ScpSlManagedDir -ExiledDependenciesDir $ExiledDependenciesDir -MSBuildPath $msbuildFullPath -CscPath $cscFullPath -VerifyPackageSignature -VerifyPackageOrigins
+& $verifyScript -ManifestPath $manifestPath -RepositoryRoot $repositoryRootFull -ScpSlManagedDir $ScpSlManagedDir -HarmonyDir $HarmonyDir -MSBuildPath $msbuildFullPath -CscPath $cscFullPath -VerifyPackageSignature -VerifyPackageOrigins
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -Depth 32
 
 $trackedChanges = @(& git -C $repositoryRootFull status --porcelain --untracked-files=no)
@@ -242,9 +244,10 @@ $buildArguments = @(
     "/p:Configuration=$Configuration",
     '/p:Platform=x64',
     '/p:DeployPlugin=false',
+    '/p:UseSharedCompilation=false',
     '/p:TalkyVerifyToolchain=true',
     "/p:ScpSlManagedDir=$ScpSlManagedDir",
-    "/p:ExiledDependenciesDir=$ExiledDependenciesDir",
+    "/p:HarmonyDir=$HarmonyDir",
     "/p:CscToolPath=$cscDirectory",
     "/p:CscToolExe=$cscFileName",
     '/m:1',
@@ -327,22 +330,35 @@ $patchTestExecutable = Join-Path $repositoryRootFull "Talky.PatchTests\bin\$Conf
 if (-not (Test-Path -LiteralPath $patchTestExecutable -PathType Leaf)) {
     throw "Harmony patch test executable is missing after rebuild: '$patchTestExecutable'."
 }
-$runtimePatchFingerprintBefore = Get-AssemblyFingerprint -Path $runtimeAssemblyCSharpFull
+$audioTestExecutable = Join-Path $repositoryRootFull "Talky.AudioTests\bin\$Configuration\Talky.AudioTests.exe"
+$runtimePatchFingerprintBefore = Get-AssemblyFingerprint -Path $runtimeGameAssemblyFull
+$game = @($manifest.references | Where-Object id -eq 'Game.Northwood.SCPSL')
+if ($game.Count -ne 1 -or $runtimePatchFingerprintBefore.sha256 -ne $game[0].sha256 -or
+    $runtimePatchFingerprintBefore.size -ne $game[0].size -or $runtimePatchFingerprintBefore.mvid -ne $game[0].mvid) {
+    throw 'Harmony tests require the exact pinned Northwood.SCPSL server binary.'
+}
 $patchTestOutput = @()
 $patchTestExitCode = $null
 $patchTestInvocationError = $null
+$previousPath = $env:PATH
 try {
-    $patchTestOutput = @(& $patchTestExecutable $repositoryRootFull $ScpSlManagedDir $ExiledDependenciesDir $runtimeAssemblyCSharpFull 2>&1)
+    $env:PATH = (Join-Path $ScpSlManagedDir '..\Plugins\x86_64') + ';' + $previousPath
+    & $audioTestExecutable
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Configuration audio tests failed with exit code $LASTEXITCODE."
+    }
+    $patchTestOutput = @(& $patchTestExecutable $repositoryRootFull $ScpSlManagedDir $HarmonyDir $runtimeGameAssemblyFull 2>&1)
     $patchTestExitCode = $LASTEXITCODE
 }
 catch {
     $patchTestInvocationError = $_
 }
 finally {
-    $runtimePatchFingerprintAfter = Get-AssemblyFingerprint -Path $runtimeAssemblyCSharpFull
+    $env:PATH = $previousPath
+    $runtimePatchFingerprintAfter = Get-AssemblyFingerprint -Path $runtimeGameAssemblyFull
 }
 Assert-AssemblyFingerprintEqual `
-    -Label 'Supplied runtime Assembly-CSharp during Harmony patch tests' `
+    -Label 'Supplied runtime Northwood.SCPSL during Harmony patch tests' `
     -Expected $runtimePatchFingerprintBefore `
     -Actual $runtimePatchFingerprintAfter
 $patchTestOutput | ForEach-Object { Write-Host $_ }
@@ -365,8 +381,8 @@ $patchTestReportedPath = [System.IO.Path]::GetFullPath($patchTargetMatch.Groups[
 $patchTestReportedSha256 = $patchTargetMatch.Groups['sha256'].Value.ToUpperInvariant()
 $patchTestReportedSize = [long]::Parse($patchTargetMatch.Groups['size'].Value)
 $patchTestReportedMvid = [guid]::Parse($patchTargetMatch.Groups['mvid'].Value).ToString('D')
-if (-not [string]::Equals($runtimeAssemblyCSharpFull, $patchTestReportedPath, [System.StringComparison]::OrdinalIgnoreCase)) {
-    throw "Harmony patch tests reported target '$patchTestReportedPath', expected '$runtimeAssemblyCSharpFull'."
+if (-not [string]::Equals($runtimeGameAssemblyFull, $patchTestReportedPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "Harmony patch tests reported target '$patchTestReportedPath', expected '$runtimeGameAssemblyFull'."
 }
 if (-not [string]::Equals([string] $runtimePatchFingerprintBefore.sha256, $patchTestReportedSha256, [System.StringComparison]::OrdinalIgnoreCase) -or
     [long] $runtimePatchFingerprintBefore.size -ne $patchTestReportedSize -or
@@ -381,7 +397,15 @@ if (-not $patchAssertionMatch.Success) {
 }
 $harmonyPatchAssertionCount = [int] $patchAssertionMatch.Groups[1].Value
 
-& (Join-Path $repositoryRootFull 'build\test-artifact.ps1') -Configuration $Configuration -ScpSlManagedDir $ScpSlManagedDir -ExiledDependenciesDir $ExiledDependenciesDir -RepositoryRoot $repositoryRootFull
+# The reflection probe loads the DLL into the default context. Keep its file
+# handles out of the caller so the next lane can rebuild the same Release output.
+$hostExecutable = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+& $hostExecutable -NoProfile -NonInteractive -File (Join-Path $repositoryRootFull 'build\test-artifact.ps1') `
+    -Configuration $Configuration -ScpSlManagedDir $ScpSlManagedDir -HarmonyDir $HarmonyDir -RepositoryRoot $repositoryRootFull
+if ($LASTEXITCODE -ne 0) {
+    throw "Artifact validation failed with exit code $LASTEXITCODE."
+}
+& (Join-Path $repositoryRootFull 'build\test-direct-member-il.ps1') -Configuration $canonicalConfiguration -RepositoryRoot $repositoryRootFull
 & (Join-Path $repositoryRootFull 'build\test-no-reflective-access.ps1') -Configuration $canonicalConfiguration -RepositoryRoot $repositoryRootFull
 
 $embeddedModules = @(
@@ -434,7 +458,7 @@ if ($IncludePdb) {
 $advisoryReportName = 'advisory-scan.json'
 $advisoryReportPath = Join-Path $workingDirectory $advisoryReportName
 try {
-    & (Join-Path $repositoryRootFull 'build\scan-advisories.ps1') -ManifestPath $manifestPath -OutputPath $advisoryReportPath
+    & (Join-Path $repositoryRootFull 'build\scan-advisories.ps1') -ManifestPath $manifestPath -OutputPath $advisoryReportPath -RequireIndependentCoverage:$RequireIndependentCoverage
 }
 catch {
     if (Test-Path -LiteralPath $advisoryReportPath -PathType Leaf) {
@@ -445,10 +469,11 @@ catch {
 $advisoryReport = Get-Content -LiteralPath $advisoryReportPath -Raw | ConvertFrom-Json -Depth 64
 if (-not [bool] $advisoryReport.performed -or
     -not [bool] $advisoryReport.advisoryFindingsClean -or
-    -not [bool] $advisoryReport.componentCoverage.complete -or
+    -not [bool] $advisoryReport.componentCoverage.policySatisfied -or
+    ($RequireIndependentCoverage -and -not [bool] $advisoryReport.componentCoverage.complete) -or
     -not [bool] $advisoryReport.clean -or
     -not [bool] $advisoryReport.releaseEligible) {
-    throw 'Advisory scanner did not attest complete per-binary coverage and a performed, clean, release-eligible result.'
+    throw 'Advisory scanner did not attest coverage under the selected policy and a clean, release-eligible result.'
 }
 $advisoryReportHash = (Get-FileHash -LiteralPath $advisoryReportPath -Algorithm SHA256).Hash
 $stageName = "$packageBaseName-$($advisoryReportHash.Substring(0, 12).ToLowerInvariant())"
@@ -521,7 +546,10 @@ $provenance = [ordered]@{
         advisoryScan = [ordered]@{
             performed = $true
             clean = $true
-            componentCoverageComplete = $true
+            componentCoverageComplete = [bool] $advisoryReport.componentCoverage.complete
+            policySatisfied = [bool] $advisoryReport.componentCoverage.policySatisfied
+            hostInventorySha256 = [string] $advisoryReport.policy.hostInventorySha256
+            externalReferenceCount = [int] $advisoryReport.componentCoverage.externalReferenceCount
             releaseEligible = $true
             report = $advisoryReportName
             reportSha256 = $advisoryReportHash
@@ -584,6 +612,14 @@ foreach ($reference in @($manifest.references)) {
     if ($null -ne $reference.PSObject.Properties['packageUrl']) {
         $component['purl'] = [string] $reference.packageUrl
     }
+    else {
+        $external = $advisoryReport.externalReferencesWithoutDirectPurl | Where-Object id -eq $reference.id
+        $component.properties += @(
+            [ordered]@{ name = 'talky:hostReference'; value = [string] $external.serverId },
+            [ordered]@{ name = 'talky:hostUsage'; value = [string] $external.mappingStatus },
+            [ordered]@{ name = 'talky:independentAdvisoryCoverage'; value = 'false' }
+        )
+    }
     $components.Add($component)
 }
 foreach ($module in $embeddedModules) {
@@ -638,6 +674,7 @@ Write-JsonFile -Path (Join-Path $workingDirectory 'bom.cdx.json') -Value $sbom
 
 $validationArguments = @{
     PackageDirectory = $workingDirectory
+    RequireIndependentCoverage = $RequireIndependentCoverage
     Configuration = $Configuration
     RepositoryRoot = $repositoryRootFull
 }

@@ -13,12 +13,10 @@
     <TalkyVerifyToolchain Condition=" '$(TalkyVerifyToolchain)' == '' ">false</TalkyVerifyToolchain>
     <_TalkyToolchainVerificationArgument Condition=" '$(TalkyVerifyToolchain)' != 'true' ">-SkipToolchainVerification</_TalkyToolchainVerificationArgument>
 
-    <!-- The EXILED configuration deploys to EXILED's own plugin directory rather than the LabAPI
-         one named by DeployDirectory. Prefer an explicit ExiledDeployDirectory, then the
-         EXILED_PLUGINS_DIR environment variable, and otherwise derive it from the already-required
-         dependencies directory, which lives directly beneath it. -->
+    <!-- A LabAPI Harmony directory is never a deployment destination. Preserve the
+         old Plugins\dependencies convention only when that specific path is supplied. -->
     <ExiledDeployDirectory Condition=" '$(ExiledDeployDirectory)' == '' ">$(EXILED_PLUGINS_DIR)</ExiledDeployDirectory>
-    <ExiledDeployDirectory Condition=" '$(ExiledDeployDirectory)' == '' and '$(ExiledDependenciesDir)' != '' ">$([System.IO.Path]::GetFullPath('$(ExiledDependenciesDir)\..'))</ExiledDeployDirectory>
+    <ExiledDeployDirectory Condition=" '$(ExiledDeployDirectory)' == '' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(ExiledDependenciesDir)', '(?i)[\\/]plugins[\\/]dependencies[\\/]?$')) ">$([System.IO.Path]::GetFullPath('$(ExiledDependenciesDir)\..'))</ExiledDeployDirectory>
 
     <!-- Production projects map the solution's EXILED lane to the canonical Release
          configuration. Preserve the requested lane for deployment routing. -->
@@ -48,9 +46,9 @@
            Text="Talky reference manifest is missing: $(TalkyReferenceManifest)" />
     <Error Condition=" '$(TalkyRequireGameReferences)' == 'true' and '$(ScpSlManagedDir)' == '' "
            Text="ScpSlManagedDir is required. Set /p:ScpSlManagedDir=... or SCPSL_MANAGED_DIR." />
-    <Error Condition=" '$(TalkyRequireGameReferences)' == 'true' and '$(ExiledDependenciesDir)' == '' "
-           Text="ExiledDependenciesDir is required. Set /p:ExiledDependenciesDir=... or EXILED_DEPENDENCIES_DIR." />
-    <Exec Command="&quot;$(TalkyPowerShellExecutable)&quot; -NoProfile -NonInteractive -File &quot;$(TalkyRepositoryRoot)\build\verify-references.ps1&quot; -ManifestPath &quot;$(TalkyReferenceManifest)&quot; -TalkyExiledReferenceDir &quot;$(TalkyExiledReferenceDir)&quot; -TalkyPublicizedAssembly &quot;$(TalkyPublicizedAssembly)&quot; -TalkyPublicizedGameDir &quot;$(TalkyPublicizedGameDir)&quot; -ProjectPath &quot;$(MSBuildProjectFullPath)&quot; -RepositoryRoot &quot;$(TalkyRepositoryRoot)&quot; -ScpSlManagedDir &quot;$(ScpSlManagedDir)&quot; -ExiledDependenciesDir &quot;$(ExiledDependenciesDir)&quot; -MSBuildPath &quot;$(TalkyMsBuildExecutable)&quot; -CscPath &quot;$(TalkyCscExecutable)&quot; $(_TalkyToolchainVerificationArgument)" />
+    <Error Condition=" '$(TalkyRequireGameReferences)' == 'true' and '$(HarmonyDir)' == '' "
+           Text="Set /p:HarmonyDir=... or HARMONY_DIR to the directory containing 0Harmony.dll." />
+    <Exec Command="&quot;$(TalkyPowerShellExecutable)&quot; -NoProfile -NonInteractive -File &quot;$(TalkyRepositoryRoot)\build\verify-references.ps1&quot; -ManifestPath &quot;$(TalkyReferenceManifest)&quot; -TalkyExiledReferenceDir &quot;$(TalkyExiledReferenceDir)&quot; -TalkyPublicizedAssembly &quot;$(TalkyPublicizedAssembly)&quot; -TalkyPublicizedGameDir &quot;$(TalkyPublicizedGameDir)&quot; -ProjectPath &quot;$(MSBuildProjectFullPath)&quot; -RepositoryRoot &quot;$(TalkyRepositoryRoot)&quot; -ScpSlManagedDir &quot;$(ScpSlManagedDir)&quot; -HarmonyDir &quot;$(HarmonyDir)&quot; -MSBuildPath &quot;$(TalkyMsBuildExecutable)&quot; -CscPath &quot;$(TalkyCscExecutable)&quot; $(_TalkyToolchainVerificationArgument)" />
   </Target>
 
   <Target Name="TalkyRejectCopyLocalReferences"
@@ -106,7 +104,7 @@
       <_TalkyDeployDestination Condition=" '$(TalkyRequestedDeploymentLane)' == 'EXILED' ">$(ExiledDeployDirectory)</_TalkyDeployDestination>
     </PropertyGroup>
     <Error Condition=" '$(_TalkyDeployDestination)' == '' and '$(TalkyRequestedDeploymentLane)' == 'EXILED' "
-           Text="DeployPlugin is enabled for the EXILED configuration, but neither ExiledDeployDirectory, EXILED_PLUGINS_DIR, nor ExiledDependenciesDir is set." />
+           Text="Set ExiledDeployDirectory or EXILED_PLUGINS_DIR to the destination EXILED plugin directory." />
     <Error Condition=" '$(_TalkyDeployDestination)' == '' "
            Text="DeployPlugin is enabled, but DeployDirectory does not name the destination plugin directory." />
     <Error Condition=" !$([System.IO.Path]::IsPathRooted('$(_TalkyDeployDestination)')) "
@@ -137,9 +135,9 @@
            Text="DeployDirectory must already exist; it will not be created implicitly." />
     <Error Condition=" '$(ScpSlManagedDir)' == '' "
            Text="ScpSlManagedDir is required to re-verify the pinned runtime before deployment." />
-    <Error Condition=" '$(ExiledDependenciesDir)' == '' "
-           Text="ExiledDependenciesDir is required to re-verify the pinned runtime before deployment." />
-    <Exec Command="&quot;$(TalkyPowerShellExecutable)&quot; -NoProfile -NonInteractive -File &quot;$(TalkyRepositoryRoot)\build\verify-references.ps1&quot; -ManifestPath &quot;$(TalkyReferenceManifest)&quot; -RepositoryRoot &quot;$(TalkyRepositoryRoot)&quot; -ScpSlManagedDir &quot;$(ScpSlManagedDir)&quot; -TalkyPublicizedGameDir &quot;$(TalkyPublicizedGameDir)&quot; -ExiledDependenciesDir &quot;$(ExiledDependenciesDir)&quot; -MSBuildPath &quot;$(TalkyMsBuildExecutable)&quot; -CscPath &quot;$(TalkyCscExecutable)&quot; -VerifyPackageSignature -VerifyPackageOrigins" />
+    <Error Condition=" '$(HarmonyDir)' == '' "
+           Text="HarmonyDir is required to re-verify the pinned runtime before deployment." />
+    <Exec Command="&quot;$(TalkyPowerShellExecutable)&quot; -NoProfile -NonInteractive -File &quot;$(TalkyRepositoryRoot)\build\verify-references.ps1&quot; -ManifestPath &quot;$(TalkyReferenceManifest)&quot; -RepositoryRoot &quot;$(TalkyRepositoryRoot)&quot; -ScpSlManagedDir &quot;$(ScpSlManagedDir)&quot; -TalkyPublicizedGameDir &quot;$(TalkyPublicizedGameDir)&quot; -HarmonyDir &quot;$(HarmonyDir)&quot; -MSBuildPath &quot;$(TalkyMsBuildExecutable)&quot; -CscPath &quot;$(TalkyCscExecutable)&quot; -VerifyPackageSignature -VerifyPackageOrigins" />
     <Exec Command="&quot;$(TalkyPowerShellExecutable)&quot; -NoProfile -NonInteractive -File &quot;$(TalkyRepositoryRoot)\build\validate-package.ps1&quot; -PackageDirectory &quot;$(ValidatedPackageDir)&quot; -Configuration &quot;$(Configuration)&quot; -RepositoryRoot &quot;$(TalkyRepositoryRoot)&quot;" />
     <ItemGroup>
       <_TalkyValidatedDeployArtifact Include="$(ValidatedPackageDir)\$(TalkyExpectedArtifactName)" />

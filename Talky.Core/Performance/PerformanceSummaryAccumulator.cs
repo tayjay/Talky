@@ -9,13 +9,11 @@ namespace Talky.Performance;
 public sealed class PerformanceSummaryAccumulator
 {
     private readonly FrameHistogramAccumulator _frameHistogram = new FrameHistogramAccumulator();
-    private readonly double[] _subsystemMilliseconds =
-        new double[(int)PerformanceSubsystem.Count];
-    private readonly long[] _counters = new long[(int)PerformanceCounter.Count];
+    private long _voicePackets;
+    private long _decodeFailures;
 
     private double _durationSeconds;
     private double _talkyMilliseconds;
-    private double _worstWindowP95Milliseconds;
     private double _smoothDeltaMilliseconds;
     private double _targetTickrate;
     private long _frames;
@@ -45,7 +43,6 @@ public sealed class PerformanceSummaryAccumulator
     public double FrameP95Milliseconds => _frameHistogram.P95Milliseconds;
     public double FrameP99Milliseconds => _frameHistogram.P99Milliseconds;
     public double FrameMaxMilliseconds => _frameHistogram.MaxMilliseconds;
-    public double WorstWindowP95Milliseconds => _worstWindowP95Milliseconds;
     public double AveragePlayers =>
         _populationSamples > 0L ? (double)_players / _populationSamples : 0d;
     public double AverageRecentSpeakers =>
@@ -112,7 +109,7 @@ public sealed class PerformanceSummaryAccumulator
         }
     }
 
-    public void AddWindow(PerformanceWindow window, PerformanceBreakdown breakdown)
+    public void AddWindow(PerformanceWindow window)
     {
         if (window == null)
             throw new ArgumentNullException(nameof(window));
@@ -122,133 +119,19 @@ public sealed class PerformanceSummaryAccumulator
         _frames += window.FrameCount;
         _talkyMilliseconds += window.TotalTalkyMilliseconds;
         _frameHistogram.Add(window);
-        if (window.FrameP95Milliseconds > _worstWindowP95Milliseconds)
-            _worstWindowP95Milliseconds = window.FrameP95Milliseconds;
-
-        for (int index = 1; index < (int)PerformanceSubsystem.Count; index++)
-        {
-            PerformanceSubsystem subsystem = (PerformanceSubsystem)index;
-            _subsystemMilliseconds[index] += breakdown.GetMilliseconds(subsystem);
-        }
-
-        for (int index = 0; index < (int)PerformanceCounter.Count; index++)
-        {
-            _counters[index] += window.GetCounter((PerformanceCounter)index);
-        }
+        _voicePackets += window.GetCounter(PerformanceCounter.VoicePackets);
+        _decodeFailures += window.GetCounter(PerformanceCounter.VoiceDecodeFailures);
     }
 
-    public double GetSubsystemMilliseconds(PerformanceSubsystem subsystem)
+    public string CreateLogMessage(PerformanceMode mode, PerformanceTier tier, bool probing)
     {
-        return _subsystemMilliseconds[SubsystemIndex(subsystem)];
-    }
-
-    public double GetSubsystemMillisecondsPerFrame(PerformanceSubsystem subsystem)
-    {
-        return _frames > 0L ? GetSubsystemMilliseconds(subsystem) / _frames : 0d;
-    }
-
-    public double GetSubsystemShare(PerformanceSubsystem subsystem)
-    {
-        return _talkyMilliseconds > 0d
-            ? 100d * GetSubsystemMilliseconds(subsystem) / _talkyMilliseconds
-            : 0d;
-    }
-
-    public long GetCounter(PerformanceCounter counter)
-    {
-        return _counters[CounterIndex(counter)];
-    }
-
-    public string CreateLogMessage(
-        PerformanceMode mode,
-        PerformanceTier configuredTier,
-        PerformanceTier effectiveTier,
-        GovernorReason lastTransitionReason)
-    {
-        return CreateLogMessage(
-            mode,
-            configuredTier,
-            effectiveTier,
-            effectiveTier,
-            false,
-            lastTransitionReason);
-    }
-
-    public string CreateLogMessage(
-        PerformanceMode mode,
-        PerformanceTier configuredTier,
-        PerformanceTier effectiveTier,
-        PerformanceTier committedTier,
-        bool recoveryProbeActive,
-        GovernorReason lastTransitionReason)
-    {
-        string observedTierSpan = !_hasTierObservations
-            ? "unavailable"
-            : _policyChanges == 0L
-                ? _firstObservedTier.ToString()
-                : $"{_firstObservedTier}->{_lastObservedTier}";
-        long policyChanges = _policyChanges;
-        if (_hasTierObservations && _lastObservedTier != effectiveTier)
-            policyChanges++;
-
-        return
-            $"Performance summary: mode={mode}, " +
-            $"configured_tier={configuredTier}, effective_tier={effectiveTier}, " +
-            $"committed_tier={committedTier}, " +
-            $"recovery_probe={(recoveryProbeActive ? "active" : "none")}, " +
-            $"observed_tier_span={observedTierSpan}, policy_changes={policyChanges}, " +
-            $"last_trigger={lastTransitionReason}, windows={WindowCount}, " +
-            $"talky={TalkyMillisecondsPerFrame:F3} ms/frame " +
-            $"({TalkyMillisecondsPerSecond:F2} ms/s), " +
-            $"frame_avg={FrameAverageMilliseconds:F2} ms, " +
-            $"frame_p50={FrameP50Milliseconds:F2} ms, " +
-            $"frame_p95={FrameP95Milliseconds:F2} ms, " +
-            $"frame_p99={FrameP99Milliseconds:F2} ms, " +
-            $"frame_max={FrameMaxMilliseconds:F2} ms, " +
-            $"worst_window_p95={WorstWindowP95Milliseconds:F2} ms, " +
-            $"smooth_tps={SmoothTickrate:F1}/{TargetTickrate:F1}, " +
-            $"voice={GetSubsystemMillisecondsPerFrame(PerformanceSubsystem.Voice):F3} " +
-            $"({GetSubsystemShare(PerformanceSubsystem.Voice):F1}%), " +
-            $"face={GetSubsystemMillisecondsPerFrame(PerformanceSubsystem.Face):F3} " +
-            $"({GetSubsystemShare(PerformanceSubsystem.Face):F1}%), " +
-            $"look={GetSubsystemMillisecondsPerFrame(PerformanceSubsystem.Look):F3} " +
-            $"({GetSubsystemShare(PerformanceSubsystem.Look):F1}%), " +
-            $"scheduler={GetSubsystemMillisecondsPerFrame(PerformanceSubsystem.Scheduler):F3} " +
-            $"({GetSubsystemShare(PerformanceSubsystem.Scheduler):F1}%), " +
-            $"sync={GetSubsystemMillisecondsPerFrame(PerformanceSubsystem.Sync):F3} " +
-            $"({GetSubsystemShare(PerformanceSubsystem.Sync):F1}%), " +
-            $"frame_monitor_lower_bound=" +
-            $"{GetSubsystemMillisecondsPerFrame(PerformanceSubsystem.Monitoring):F3} ms/frame, " +
-            $"players_avg={AveragePlayers:F1}, speakers_avg={AverageRecentSpeakers:F1}, " +
-            $"active_looks_avg={AverageActiveLooks:F1}, " +
-            $"voice_packets={GetCounter(PerformanceCounter.VoicePackets)}, " +
-            $"decoded_samples={GetCounter(PerformanceCounter.DecodedSamples)}, " +
-            $"glance_candidates={GetCounter(PerformanceCounter.GlanceCandidates)}, " +
-            $"sync_entries={GetCounter(PerformanceCounter.SyncEntries)}, " +
-            $"active_target_hits={GetCounter(PerformanceCounter.ActiveTargetHits)}, " +
-            $"rewrites={GetCounter(PerformanceCounter.Rewrites)}, " +
-            $"emotion_writes={GetCounter(PerformanceCounter.EmotionWrites)}, " +
-            // Packet and decode counters expose voice-pipeline attrition.
-            $"voice_bytes={GetCounter(PerformanceCounter.VoiceBytes)}, " +
-            $"decode_ok={GetCounter(PerformanceCounter.VoiceDecodeSuccesses)}, " +
-            $"decode_failed={GetCounter(PerformanceCounter.VoiceDecodeFailures)}, " +
-            $"remote_glance_rejections=" +
-            $"{GetCounter(PerformanceCounter.RemoteChannelGlanceRejections)}, " +
-            $"face_ticks={GetCounter(PerformanceCounter.FaceTicks)}, " +
-            $"look_ticks={GetCounter(PerformanceCounter.LookTicks)}, " +
-            $"glance_ticks={GetCounter(PerformanceCounter.GlanceTicks)}, " +
-            $"glance_selections={GetCounter(PerformanceCounter.GlanceSelections)}, " +
-            $"look_selector_calls={GetCounter(PerformanceCounter.LookSelectorCalls)}, " +
-            $"look_selector_pass_throughs=" +
-            $"{GetCounter(PerformanceCounter.LookSelectorPassThroughs)}, " +
-            $"look_selector_rewrites=" +
-            $"{GetCounter(PerformanceCounter.LookSelectorRewrites)}, " +
-            $"look_selector_scratch_allocations=" +
-            $"{GetCounter(PerformanceCounter.LookSelectorScratchAllocations)}, " +
-            $"look_selector_failures=" +
-            $"{GetCounter(PerformanceCounter.LookSelectorFailures)}, " +
-            $"runtime_update_failures=" +
-            $"{GetCounter(PerformanceCounter.RuntimeUpdateFailures)}.";
+        string state = probing ? " (recovery probe)" : string.Empty;
+        string changes = _policyChanges > 0 ? $", tier changes={_policyChanges}" : string.Empty;
+        return $"Performance {mode}/{tier}{state} over {_durationSeconds:F0}s{changes}, " +
+               $"Talky {TalkyMillisecondsPerFrame:F3} ms/frame, server p95 {FrameP95Milliseconds:F2} ms, " +
+               $"TPS {SmoothTickrate:F1}/{TargetTickrate:F0}, players {AveragePlayers:F1}, " +
+               $"speakers {AverageRecentSpeakers:F1}, active looks {AverageActiveLooks:F1}, " +
+               $"voice packets {_voicePackets}, decode failures {_decodeFailures}.";
     }
 
     public void Reset(double nowSeconds)
@@ -256,7 +139,6 @@ public sealed class PerformanceSummaryAccumulator
         StartedAt = nowSeconds;
         _durationSeconds = 0d;
         _talkyMilliseconds = 0d;
-        _worstWindowP95Milliseconds = 0d;
         _smoothDeltaMilliseconds = 0d;
         _targetTickrate = 0d;
         _frames = 0L;
@@ -270,25 +152,9 @@ public sealed class PerformanceSummaryAccumulator
         _firstObservedTier = PerformanceTier.Full;
         _lastObservedTier = PerformanceTier.Full;
         _policyChanges = 0L;
-        Array.Clear(_subsystemMilliseconds, 0, _subsystemMilliseconds.Length);
-        Array.Clear(_counters, 0, _counters.Length);
+        _voicePackets = 0L;
+        _decodeFailures = 0L;
         _frameHistogram.Reset();
-    }
-
-    private static int SubsystemIndex(PerformanceSubsystem subsystem)
-    {
-        int index = (int)subsystem;
-        if (index < 0 || index >= (int)PerformanceSubsystem.Count)
-            throw new ArgumentOutOfRangeException(nameof(subsystem));
-        return index;
-    }
-
-    private static int CounterIndex(PerformanceCounter counter)
-    {
-        int index = (int)counter;
-        if (index < 0 || index >= (int)PerformanceCounter.Count)
-            throw new ArgumentOutOfRangeException(nameof(counter));
-        return index;
     }
 
     private static long NonNegative(int value)

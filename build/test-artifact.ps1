@@ -8,11 +8,11 @@ param(
     [string] $ScpSlManagedDir,
 
     [Parameter(Mandatory = $true)]
-    [string] $ExiledDependenciesDir,
+    [Alias('ExiledDependenciesDir')][string] $HarmonyDir,
 
     [string] $RepositoryRoot = (Split-Path -Parent $PSScriptRoot),
 
-    [switch] $IncompatibleHarmonyOnly,
+    [string] $OutputSubdirectory = $Configuration,
 
     [switch] $LabApiOnly,
 
@@ -41,7 +41,7 @@ function Assert-NoOptionalTypeReference {
     )
 
     $assemblyName = $Type.Assembly.GetName().Name
-    if ($assemblyName -eq '0Harmony' -or
+    if ($assemblyName -eq 'CedMod' -or
         $assemblyName.StartsWith('Exiled.', [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "LabAPI-only metadata '$Context' exposes optional type '$($Type.FullName)' from '$assemblyName'."
     }
@@ -98,11 +98,11 @@ $repositoryRootFull = [System.IO.Path]::GetFullPath($RepositoryRoot)
 $artifactName = 'Talky.dll'
 $expectedAssemblyName = 'Talky'
 $artifactPath = [System.IO.Path]::GetFullPath(
-    (Join-Path $repositoryRootFull "Talky\bin\$Configuration\$artifactName"))
+    (Join-Path $repositoryRootFull "Talky\bin\$OutputSubdirectory\$artifactName"))
 $corePath = [System.IO.Path]::GetFullPath(
-    (Join-Path $repositoryRootFull "Talky.Core\bin\$Configuration\Talky.Core.dll"))
+    (Join-Path $repositoryRootFull "Talky.Core\bin\$OutputSubdirectory\Talky.Core.dll"))
 $shimPath = [System.IO.Path]::GetFullPath(
-    (Join-Path $repositoryRootFull "Talky.Exiled\bin\$Configuration\Talky.Exiled.Shim.dll"))
+    (Join-Path $repositoryRootFull "Talky.Exiled\bin\$OutputSubdirectory\Talky.Exiled.Shim.dll"))
 
 foreach ($requiredPath in @($artifactPath, $corePath, $shimPath)) {
     Assert-True (Test-Path -LiteralPath $requiredPath -PathType Leaf) `
@@ -120,10 +120,10 @@ $dependencyRoots = if ($LabApiOnly -or
 }
 else {
     @(
-        (Join-Path $repositoryRootFull 'packages\ExMod.Exiled.9.15.2\lib\net48'),
+        (Join-Path $repositoryRootFull 'packages\ExMod.Exiled.10.0.0-beta1\lib\net48'),
         ([System.IO.Path]::GetFullPath($ScpSlManagedDir)),
-        ([System.IO.Path]::GetFullPath($ExiledDependenciesDir)),
-        (Join-Path $repositoryRootFull "Talky.PatchTests\bin\$Configuration"),
+        ([System.IO.Path]::GetFullPath($HarmonyDir)),
+        (Join-Path $repositoryRootFull "Talky.PatchTests\bin\$OutputSubdirectory"),
         ([System.IO.Path]::GetDirectoryName($artifactPath))
     )
 }
@@ -146,17 +146,13 @@ foreach ($root in $dependencyRoots) {
 }
 $dependencyPaths['Talky.Core'] = $corePath
 
-$script:allowHarmony = $false
+$dependencyPaths['0Harmony'] = Join-Path $HarmonyDir '0Harmony.dll'
 $resolver = [System.Func[
     System.Runtime.Loader.AssemblyLoadContext,
     System.Reflection.AssemblyName,
     System.Reflection.Assembly]] {
     param($context, $requested)
 
-    if ([string]::Equals($requested.Name, '0Harmony', [System.StringComparison]::OrdinalIgnoreCase) -and
-        -not $script:allowHarmony) {
-        return $null
-    }
     if (($LabApiOnly -or -not [string]::IsNullOrWhiteSpace($ExiledPresenceOnly)) -and
         $requested.Name.StartsWith(
             'Exiled.',
@@ -189,7 +185,10 @@ try {
                 [System.StringComparison]::OrdinalIgnoreCase)
         })
     Assert-True ($harmonyAssemblyReferences.Count -eq 1) `
-        'Production Talky.dll must carry one compile-time Harmony contract; optional-runtime isolation is verified by the fresh-process absent-framework probes.'
+        'Production Talky.dll must reference Harmony directly.'
+    $harmony = $loadContext.LoadFromAssemblyPath([IO.Path]::GetFullPath($dependencyPaths['0Harmony']))
+    Assert-True ($harmonyAssemblyReferences[0].FullName -eq $harmony.GetName().FullName -and
+            $harmony.GetName().Version -eq [version]'2.4.3.0') 'Expected the pinned 0Harmony 2.4.3 dependency.'
 
     $resources = @($artifact.GetManifestResourceNames() | Sort-Object)
     Assert-True (($resources -join "`n") -eq "Talky.Core.dll`nTalky.Exiled.Shim.dll.bin") `
@@ -235,8 +234,7 @@ try {
                 'NorthwoodLib',
                 'CommandSystem.Core',
                 'LabApi',
-                'Assembly-CSharp-firstpass',
-                'Assembly-CSharp',
+                'Northwood.SCPSL',
                 'Mirror',
                 'UnityEngine.CoreModule',
                 'Exiled.API')) {
@@ -260,24 +258,31 @@ try {
     $pluginType = $artifact.GetType('Talky.Plugin', $true)
     $performanceMonitorType = $artifact.GetType('Talky.Performance.TalkyPerformanceMonitor', $true)
     $instanceFlags = [System.Reflection.BindingFlags]'NonPublic,Instance'
-    $logWindowDetail = $performanceMonitorType.GetMethod('LogWindowDetail', $instanceFlags)
-    Assert-True ($null -ne $logWindowDetail) `
-        'Shipped plugin does not expose debug performance-window metrics.'
-    $detailParameters = @($logWindowDetail.GetParameters())
+    $logWindowCounters = $performanceMonitorType.GetMethod('LogWindowCounters', [System.Reflection.BindingFlags]'NonPublic,Static')
+    Assert-True ($null -ne $logWindowCounters) `
+        'Shipped plugin does not expose debug performance-window counters.'
+    $detailParameters = @($logWindowCounters.GetParameters())
     Assert-True ($detailParameters.Count -eq 1 -and
             $detailParameters[0].ParameterType.FullName -eq $performanceWindowType.FullName) `
-        'Debug performance-window metrics use an unexpected contract.'
+        'Debug performance-window counters use an unexpected contract.'
 
-    $harmonyBridge = $artifact.GetType('Talky.Bridges.HarmonyBridge', $true)
     $staticFlags = [System.Reflection.BindingFlags]'Public,NonPublic,Static'
-    $harmonyPresent = $harmonyBridge.GetMethod('HarmonyPresent', $staticFlags)
-    $removePatches = $harmonyBridge.GetMethod('RemovePatches', $staticFlags)
-    $hasOwnedPatchState = $harmonyBridge.GetMethod('HasOwnedPatchState', $staticFlags)
-    Assert-True (-not [bool] $harmonyPresent.Invoke($null, @())) `
-        'Harmony-absent artifact probe unexpectedly detected Harmony.'
-    $removePatches.Invoke($null, @())
-    Assert-True (-not [bool] $hasOwnedPatchState.Invoke($null, @())) `
-        'Harmony-absent cleanup retained patch ownership.'
+    $patches = $artifact.GetType('Talky.Handlers.LookSyncPatches', $true)
+    $transpiler = $patches.GetMethod('Transpiler', $staticFlags)
+    $instruction = $harmony.GetType('HarmonyLib.CodeInstruction', $true)
+    $stream = [System.Collections.Generic.IEnumerable`1].MakeGenericType($instruction)
+    Assert-True ($transpiler.ReturnType -eq $stream -and
+        $transpiler.GetParameters()[0].ParameterType -eq $stream) 'Expected a typed Harmony transpiler.'
+    Assert-True ($null -eq $artifact.GetType('Talky.Bridges.HarmonyBridge', $false) -and
+        $null -eq $artifact.GetType('Talky.Bridges.HarmonyRuntimeBridge', $false)) 'Retired Harmony bridge is present.'
+
+    foreach ($removed in 'Talky.Api.AuthoredNarration', 'Talky.Api.AuthoredNarrationProfile',
+        'Talky.Api.AuthoredNarrationSession', 'Talky.Voice.OpusDecoder', 'Talky.Handlers.SyncAccessProbe',
+        'Talky.Handlers.SyncMemberAccess', 'Talky.Voice.AuthoredPcmStreamState',
+        'Talky.Performance.PerformanceTransitionTracker', 'Talky.Performance.PerformanceTransitionReportFormatter') {
+        Assert-True ($null -eq $artifact.GetType($removed, $false) -and
+            $null -eq $core.GetType($removed, $false)) "Retired type $removed is present."
+    }
 
     if (-not [string]::IsNullOrWhiteSpace($ExiledPresenceOnly)) {
         $exiledBridge = $artifact.GetType('Talky.Bridges.ExiledBridge', $true)
@@ -402,40 +407,12 @@ try {
         }
 
         $unexpectedOptional = @([AppDomain]::CurrentDomain.GetAssemblies() | Where-Object {
-                $_.GetName().Name -eq '0Harmony' -or
+                $_.GetName().Name -eq 'CedMod' -or
                 $_.GetName().Name.StartsWith('Exiled.', [System.StringComparison]::OrdinalIgnoreCase)
             })
         Assert-True ($unexpectedOptional.Count -eq 0) `
-            'LabAPI-only metadata or monitor probes unexpectedly loaded Harmony or EXILED.'
-        Write-Host 'Artifact validation PASS: fresh-process LabAPI-only type/signature enumeration and monitor probes with Harmony/EXILED absent; host-dependent constructor covered by startup tests.'
-        return
-    }
-
-    if ($IncompatibleHarmonyOnly) {
-        $fakeHarmonyName = [System.Reflection.AssemblyName]::new('0Harmony')
-        $fakeHarmonyName.Version = [Version]::new(99, 0, 0, 0)
-        [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly(
-            $fakeHarmonyName,
-            [System.Reflection.Emit.AssemblyBuilderAccess]::Run) | Out-Null
-        Assert-True ([bool] $harmonyPresent.Invoke($null, @())) `
-            'Incompatible-Harmony probe did not detect the fake loaded identity.'
-
-        $dynamicName = [System.Reflection.AssemblyName]::new(
-            'CedMod.ArtifactTest.Incompatible')
-        $dynamicAssembly = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly(
-            $dynamicName,
-            [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
-        $applyPatches = $harmonyBridge.GetMethod('ApplyPatches', $staticFlags)
-        $applyArguments = @($dynamicAssembly, $null)
-        $applied = [bool] $applyPatches.Invoke($null, $applyArguments)
-        Assert-True (-not $applied) `
-            'Binary-incompatible Harmony/CedMod combination was accepted.'
-        Assert-True (-not [string]::IsNullOrWhiteSpace([string] $applyArguments[1])) `
-            'Binary-incompatible Harmony rejection did not return a diagnostic.'
-        Assert-True (-not [bool] $hasOwnedPatchState.Invoke($null, @())) `
-            'Incompatible Harmony created false Talky patch ownership.'
-        $removePatches.Invoke($null, @())
-        Write-Host 'Artifact validation PASS: incompatible 0Harmony is contained without lifecycle ownership.'
+            'LabAPI-only metadata or monitor probes unexpectedly loaded CedMod or EXILED.'
+        Write-Host 'Artifact validation PASS: fresh-process LabAPI-only type/signature enumeration and monitor probes with required Harmony and optional frameworks absent.'
         return
     }
 
@@ -446,8 +423,9 @@ try {
         -ExecutionPolicy Bypass `
         -File $PSCommandPath `
         -Configuration $Configuration `
+        -OutputSubdirectory $OutputSubdirectory `
         -ScpSlManagedDir $ScpSlManagedDir `
-        -ExiledDependenciesDir $ExiledDependenciesDir `
+        -HarmonyDir $HarmonyDir `
         -RepositoryRoot $repositoryRootFull `
         -LabApiOnly
     Assert-True ($LASTEXITCODE -eq 0) `
@@ -460,63 +438,16 @@ try {
             -ExecutionPolicy Bypass `
             -File $PSCommandPath `
             -Configuration $Configuration `
+            -OutputSubdirectory $OutputSubdirectory `
             -ScpSlManagedDir $ScpSlManagedDir `
-            -ExiledDependenciesDir $ExiledDependenciesDir `
+            -HarmonyDir $HarmonyDir `
             -RepositoryRoot $repositoryRootFull `
             -ExiledPresenceOnly $presenceMode
         Assert-True ($LASTEXITCODE -eq 0) `
             "Fresh-process $presenceMode EXILED-presence probe failed."
     }
 
-    & $hostExecutable `
-        -NoProfile `
-        -NonInteractive `
-        -ExecutionPolicy Bypass `
-        -File $PSCommandPath `
-        -Configuration $Configuration `
-        -ScpSlManagedDir $ScpSlManagedDir `
-        -ExiledDependenciesDir $ExiledDependenciesDir `
-        -RepositoryRoot $repositoryRootFull `
-        -IncompatibleHarmonyOnly
-    Assert-True ($LASTEXITCODE -eq 0) `
-        'Fresh-process incompatible-Harmony containment probe failed.'
-
-    Assert-True ($dependencyPaths.ContainsKey('0Harmony')) `
-        'Build-test Harmony dependency was not found for the presence probe.'
-    $script:allowHarmony = $true
-    $loadContext.LoadFromAssemblyPath(
-        [System.IO.Path]::GetFullPath($dependencyPaths['0Harmony'])) | Out-Null
-    Assert-True ([bool] $harmonyPresent.Invoke($null, @())) `
-        'Harmony-present artifact probe did not detect the build-test assembly.'
-
-    # The same artifact already completed absent-first ownership/cleanup above.
-    # Admission itself inspects metadata only and must retry when the dependency appears.
-    $prepareHarmony = $harmonyBridge.GetMethod('TryPrepareHarmonyRuntime', $staticFlags)
-    $prepareArguments = @($null)
-    Assert-True ([bool] $prepareHarmony.Invoke($null, $prepareArguments)) `
-        "Late-loaded Harmony could not bind after absent-first inspection: $($prepareArguments[0])"
-
-    # Harmony 2.2's detour engine is not compatible with the PowerShell host's newer CoreCLR,
-    # so this artifact-only probe must not initialize or patch through Harmony here. The x64
-    # net48 PatchTests runner exercises real apply/inspect/invoke/unpatch behavior separately;
-    # a Unity/Mono server remains the live-runtime acceptance gate.
-    $harmonyRuntimeBridge = $artifact.GetType(
-        'Talky.Bridges.HarmonyRuntimeBridge',
-        $true)
-    Assert-True ($null -ne $harmonyRuntimeBridge.GetMethod(
-            'CreateHarmonyTranspiler',
-            $staticFlags)) `
-        'Runtime Harmony transpiler factory could not be resolved from the shipped artifact.'
-    Assert-True ($null -ne $harmonyRuntimeBridge.GetMethod(
-            'TransformInstructions',
-            $staticFlags)) `
-        'BCL-only Harmony instruction transformer could not be resolved from the shipped artifact.'
-    Assert-True ($null -ne $harmonyRuntimeBridge.GetMethod(
-            'SelectSerializedMouseLook',
-            $staticFlags)) `
-        'Harmony look-selector callback could not be resolved from the shipped artifact.'
-
-    Write-Host "Artifact validation PASS: $artifactName; embedded core/shim; Harmony-absent lifecycle facade; Harmony-present discovery/callback metadata."
+    Write-Host "Artifact validation PASS: $artifactName, embedded core/shim, direct Harmony, optional EXILED and CedMod."
 }
 finally {
     $loadContext.remove_Resolving($resolver)

@@ -12,13 +12,8 @@ internal static class CedModCompatibilityTests
         _assertions = 0;
         TestConfigurationInspection();
         TestLoaderSelection();
-        TestEnumValueStability();
         TestModeResolution();
-        TestHarmonyModeResolution();
-        TestHarmonyAbsenceResolution();
         TestLookSyncSelectionPolicy();
-        TestPerInvocationRewriteState();
-        TestRewriteCommitCoherence();
         return _assertions;
     }
 
@@ -101,212 +96,41 @@ internal static class CedModCompatibilityTests
 
     private static void TestModeResolution()
     {
-        CedModLookSyncPlan plan = CedModCompatibilityPolicy.Resolve(
-            new CedModSelection(
-                CedModPluginState.NotPresent,
-                CedModCompatibilityReason.NotPresent),
-            false);
-        Equal(CedModLookSyncMode.StockSync, plan.Mode, "Absent CedMod uses stock hook");
-        True(plan.UseStockEvents, "Stock mode enables direct sync events");
-        True(!plan.UseCedModPatch, "Stock mode does not claim a CedMod patch");
-
-        plan = CedModCompatibilityPolicy.Resolve(
-            new CedModSelection(
-                CedModPluginState.StockSync,
-                CedModCompatibilityReason.FakeSyncDisabled),
-            false);
-        Equal(CedModLookSyncMode.StockSync, plan.Mode, "Disabled fake sync uses stock hook");
-        True(plan.UseStockEvents, "Disabled fake sync enables direct sync events");
-        True(!plan.UseCedModPatch, "Disabled fake sync does not use the helper patch");
-
-        plan = CedModCompatibilityPolicy.Resolve(
-            new CedModSelection(
-                CedModPluginState.FakeSync,
-                CedModCompatibilityReason.FakeSyncEnabled),
-            true);
-        Equal(CedModLookSyncMode.CedModFakeSync, plan.Mode, "Verified helper patch mode");
-        True(!plan.UseStockEvents, "CedMod fake sync skips stock hooks");
-        True(plan.UseCedModPatch, "CedMod fake sync reports patch use");
-
-        plan = CedModCompatibilityPolicy.Resolve(
-            new CedModSelection(
-                CedModPluginState.FakeSync,
-                CedModCompatibilityReason.FakeSyncEnabled),
-            false);
-        Equal(CedModLookSyncMode.CedModUnsupported, plan.Mode, "Patch failure fails closed");
-        Equal(CedModCompatibilityReason.PatchUnavailable, plan.Reason, "Patch failure reason");
-        True(!plan.UseStockEvents, "Patch failure never falls back to stock hooks");
-        True(!plan.UseCedModPatch, "Patch failure does not claim a patch");
-
-        plan = CedModCompatibilityPolicy.Resolve(
-            new CedModSelection(
-                CedModPluginState.Unreadable,
-                CedModCompatibilityReason.MultipleInstallations),
-            false);
-        Equal(CedModLookSyncMode.CedModUnsupported, plan.Mode, "Ambiguous install mode");
-        Equal(
-            CedModCompatibilityReason.MultipleInstallations,
-            plan.Reason,
-            "Ambiguous install reason survives resolution");
-
-        plan = CedModCompatibilityPolicy.Resolve(
-            new CedModSelection(
-                CedModPluginState.StockSync,
-                CedModCompatibilityReason.MultipleInstallations),
-            false);
-        Equal(CedModLookSyncMode.CedModUnsupported, plan.Mode, "Incoherent selection fails closed");
-        Equal(
-            CedModCompatibilityReason.ConfigurationUnreadable,
-            plan.Reason,
-            "Incoherent selection reports unreadable compatibility state");
-    }
-
-    private static void TestHarmonyAbsenceResolution()
-    {
-        CedModSelection absentCedMod = new CedModSelection(
-            CedModPluginState.NotPresent,
-            CedModCompatibilityReason.NotPresent);
-        CedModSelection stockCedMod = new CedModSelection(
-            CedModPluginState.StockSync,
-            CedModCompatibilityReason.FakeSyncDisabled);
-        CedModSelection fakeCedMod = new CedModSelection(
-            CedModPluginState.FakeSync,
-            CedModCompatibilityReason.FakeSyncEnabled);
-
-        CedModLookSyncPlan plan = CedModCompatibilityPolicy.Resolve(
-            absentCedMod, true, false, false, false);
-        Equal(CedModLookSyncMode.StockSync, plan.Mode,
-            "A truly absent unowned Harmony runtime permits the stock event fallback");
-        Equal(CedModCompatibilityReason.PatchUnavailable, plan.Reason,
-            "The absence fallback reports why the preferred patch is unavailable");
-        True(plan.UseStockEvents && !plan.UseStockPatch && !plan.UseCedModPatch,
-            "Harmony absence activates only the stock event hook");
-
-        plan = CedModCompatibilityPolicy.Resolve(stockCedMod, true, false, false, false);
-        Equal(CedModLookSyncMode.StockSync, plan.Mode,
-            "CedMod with fake syncing disabled can use events when Harmony is absent");
-        plan = CedModCompatibilityPolicy.Resolve(fakeCedMod, true, false, false, false);
-        Equal(CedModLookSyncMode.CedModUnsupported, plan.Mode,
-            "Harmony absence cannot enable stock events over CedMod fake syncing");
-
-        plan = CedModCompatibilityPolicy.Resolve(absentCedMod, true, false, true, false);
-        Equal(CedModLookSyncMode.CedModUnsupported, plan.Mode,
-            "A present but incompatible Harmony runtime remains closed");
-        plan = CedModCompatibilityPolicy.Resolve(absentCedMod, true, false, false, true);
-        Equal(CedModLookSyncMode.CedModUnsupported, plan.Mode,
-            "Possible owned patches prevent the Harmony absence fallback");
-        plan = CedModCompatibilityPolicy.Resolve(absentCedMod, false, false, false, true);
-        Equal(CedModLookSyncMode.CedModUnsupported, plan.Mode,
-            "A disabled patch preference cannot override retained patch ownership");
-        plan = CedModCompatibilityPolicy.Resolve(absentCedMod, true, true, false, false);
-        Equal(CedModLookSyncMode.CedModUnsupported, plan.Mode,
-            "An impossible applied-patch-without-runtime observation fails closed");
-
-        foreach (CedModCompatibilityReason reason in new[]
-                 {
-                     CedModCompatibilityReason.ConfigurationUnreadable,
-                     CedModCompatibilityReason.MultipleInstallations,
-                 })
-        {
-            plan = CedModCompatibilityPolicy.Resolve(
-                new CedModSelection(CedModPluginState.Unreadable, reason),
-                true, false, false, false);
-            Equal(CedModLookSyncMode.CedModUnsupported, plan.Mode,
-                "Harmony absence does not bypass ambiguous CedMod state: " + reason);
-        }
-    }
-
-    private static void TestEnumValueStability()
-    {
-        Equal(0, (int)CedModLookSyncMode.StockSync, "Stock sync enum value");
         Equal(1, (int)CedModLookSyncMode.CedModFakeSync, "CedMod fake sync enum value");
         Equal(2, (int)CedModLookSyncMode.CedModUnsupported, "Unsupported enum value");
         Equal(3, (int)CedModLookSyncMode.StockHarmony, "Stock Harmony enum value");
 
-        Equal(5, (int)CedModCompatibilityReason.PatchUnavailable, "Patch unavailable reason value");
-        Equal(
-            6,
-            (int)CedModCompatibilityReason.HarmonyPreferenceDisabled,
-            "Harmony preference reason value");
-    }
+        foreach (CedModPluginState labApi in Enum.GetValues(typeof(CedModPluginState)))
+        foreach (CedModPluginState exiled in Enum.GetValues(typeof(CedModPluginState)))
+        {
+            CedModSelection selection = CedModCompatibilityPolicy.Select(labApi, exiled);
+            bool ambiguous = labApi != CedModPluginState.NotPresent && exiled != CedModPluginState.NotPresent;
+            bool unreadable = ambiguous || labApi == CedModPluginState.Unreadable || exiled == CedModPluginState.Unreadable;
+            bool fake = labApi == CedModPluginState.FakeSync || exiled == CedModPluginState.FakeSync;
+            string label = $"LabAPI={labApi}, EXILED={exiled}";
+            CedModLookSyncPlan plan = CedModCompatibilityPolicy.Resolve(selection, true);
+            Equal(unreadable ? CedModLookSyncMode.CedModUnsupported :
+                fake ? CedModLookSyncMode.CedModFakeSync : CedModLookSyncMode.StockHarmony,
+                plan.Mode, label + " selects only a validated patch");
+            Equal(selection.Reason, plan.Reason, label + " preserves loader reason");
+            plan = CedModCompatibilityPolicy.Resolve(selection, false);
+            Equal(CedModLookSyncMode.CedModUnsupported, plan.Mode, label + " never uses an event fallback");
+            Equal(unreadable ? selection.Reason : CedModCompatibilityReason.PatchUnavailable,
+                plan.Reason, label + " preserves failure cause");
+        }
 
-    private static void TestHarmonyModeResolution()
-    {
-        CedModSelection absent = new CedModSelection(
-            CedModPluginState.NotPresent,
-            CedModCompatibilityReason.NotPresent);
-        CedModLookSyncPlan plan = CedModCompatibilityPolicy.Resolve(absent, true, true);
-        Equal(CedModLookSyncMode.StockHarmony, plan.Mode, "Stock Harmony patch success mode");
-        Equal(CedModCompatibilityReason.NotPresent, plan.Reason, "Stock Harmony success reason");
-        True(!plan.UseStockEvents, "Stock Harmony success skips stock events");
-        True(plan.UseStockPatch, "Stock Harmony success reports stock patch use");
-        True(!plan.UseCedModPatch, "Stock Harmony success does not claim CedMod patch use");
-
-        plan = CedModCompatibilityPolicy.Resolve(absent, true, false);
-        Equal(CedModLookSyncMode.CedModUnsupported, plan.Mode, "Stock Harmony failure fails closed");
-        Equal(CedModCompatibilityReason.PatchUnavailable, plan.Reason, "Stock patch failure reason");
-        True(!plan.UseStockEvents, "Stock Harmony failure leaves the legacy event path untouched");
-        True(!plan.UseStockPatch, "Stock Harmony failure does not claim patch use");
-
-        CedModSelection stockCedMod = new CedModSelection(
-            CedModPluginState.StockSync,
-            CedModCompatibilityReason.FakeSyncDisabled);
-        plan = CedModCompatibilityPolicy.Resolve(stockCedMod, true, true);
-        Equal(
-            CedModLookSyncMode.StockHarmony,
-            plan.Mode,
-            "CedMod with fake syncing disabled uses the verified stock Harmony patch");
-        Equal(
-            CedModCompatibilityReason.FakeSyncDisabled,
-            plan.Reason,
-            "CedMod stock Harmony mode preserves the compatibility reason");
-        True(plan.UseStockPatch, "CedMod stock Harmony mode reports stock patch use");
-
-        plan = CedModCompatibilityPolicy.Resolve(stockCedMod, true, false);
-        Equal(
-            CedModLookSyncMode.CedModUnsupported,
-            plan.Mode,
-            "CedMod with fake syncing disabled fails closed when the structural stock patch is unavailable");
-        Equal(
-            CedModCompatibilityReason.PatchUnavailable,
-            plan.Reason,
-            "CedMod stock fallback reports the unavailable patch");
-        True(!plan.UseStockEvents, "CedMod stock patch rejection leaves vanilla events untouched");
-
-        plan = CedModCompatibilityPolicy.Resolve(stockCedMod, false, true);
-        Equal(CedModLookSyncMode.StockSync, plan.Mode, "Preference-off stock mode");
-        Equal(
-            CedModCompatibilityReason.FakeSyncDisabled,
-            plan.Reason,
-            "Preference-off stock preserves selection reason");
-        True(plan.UseStockEvents, "Preference-off stock uses events");
-        True(!plan.UseStockPatch, "Preference-off stock ignores a patch outcome");
-
-        CedModSelection fakeCedMod = new CedModSelection(
-            CedModPluginState.FakeSync,
-            CedModCompatibilityReason.FakeSyncEnabled);
-        plan = CedModCompatibilityPolicy.Resolve(fakeCedMod, true, true);
-        Equal(CedModLookSyncMode.CedModFakeSync, plan.Mode, "CedMod Harmony patch success mode");
-        True(!plan.UseStockEvents, "CedMod Harmony success skips stock events");
-        True(!plan.UseStockPatch, "CedMod Harmony success does not claim stock patch use");
-        True(plan.UseCedModPatch, "CedMod Harmony success reports CedMod patch use");
-
-        plan = CedModCompatibilityPolicy.Resolve(fakeCedMod, true, false);
-        Equal(CedModLookSyncMode.CedModUnsupported, plan.Mode, "CedMod Harmony failure fails closed");
-        Equal(CedModCompatibilityReason.PatchUnavailable, plan.Reason, "CedMod Harmony failure reason");
-
-        plan = CedModCompatibilityPolicy.Resolve(fakeCedMod, false, true);
-        Equal(
-            CedModLookSyncMode.CedModUnsupported,
-            plan.Mode,
-            "Preference-off CedMod fake sync is unsupported");
-        Equal(
-            CedModCompatibilityReason.HarmonyPreferenceDisabled,
-            plan.Reason,
-            "Preference-off CedMod fake sync reason");
-        True(!plan.UseStockEvents, "Preference-off CedMod never falls back to stock events");
-        True(!plan.UseStockPatch, "Preference-off CedMod does not claim stock patch use");
-        True(!plan.UseCedModPatch, "Preference-off CedMod does not claim CedMod patch use");
+        foreach (CedModSelection invalid in new[]
+        {
+            new CedModSelection((CedModPluginState)99, CedModCompatibilityReason.NotPresent),
+            new CedModSelection(CedModPluginState.FakeSync, CedModCompatibilityReason.FakeSyncDisabled),
+            new CedModSelection(CedModPluginState.StockSync, CedModCompatibilityReason.NotPresent),
+            new CedModSelection(CedModPluginState.NotPresent, (CedModCompatibilityReason)99)
+        })
+        {
+            CedModLookSyncPlan plan = CedModCompatibilityPolicy.Resolve(invalid, true);
+            Equal(CedModLookSyncMode.CedModUnsupported, plan.Mode, "Invalid selection fails closed");
+            Equal(CedModCompatibilityReason.ConfigurationUnreadable, plan.Reason, "Invalid selection reason");
+        }
     }
 
     private static void TestLookSyncSelectionPolicy()
@@ -324,8 +148,8 @@ internal static class CedModCompatibilityTests
         True(
             !LookSyncSelectionPolicy.IsHarmonyModeActive(
                 true,
-                CedModLookSyncMode.StockSync),
-            "Vanilla mode keeps stale selector callbacks inert");
+                CedModLookSyncMode.CedModUnsupported),
+            "Disabled sync keeps stale selector callbacks inert");
         True(
             !LookSyncSelectionPolicy.IsHarmonyModeActive(
                 false,
@@ -375,10 +199,10 @@ internal static class CedModCompatibilityTests
         True(
             !LookSyncSelectionPolicy.ShouldInstrumentSelector(
                 true,
-                CedModLookSyncMode.StockSync,
+                CedModLookSyncMode.CedModUnsupported,
                 false, false, true, true, true, false, false,
                 true, true),
-            "Vanilla fallback is excluded from selector instrumentation");
+            "Disabled sync is excluded from selector instrumentation");
         True(
             !LookSyncSelectionPolicy.ShouldInstrumentSelector(
                 true,
@@ -455,77 +279,6 @@ internal static class CedModCompatibilityTests
         True(
             !LookSyncSelectionPolicy.HasPresentationOffset(1f, 0f, float.PositiveInfinity, 0f),
             "Non-finite last offset passes through");
-    }
-
-    private static void TestPerInvocationRewriteState()
-    {
-        CedModRewriteState<int, int> first = CedModRewriteState<int, int>.Capture(
-            true,
-            false,
-            false,
-            true,
-            true,
-            false,
-            91,
-            7);
-        True(first.IsArmed, "First receiver-target pair is eligible");
-        Equal(0, first.Previous, "First receiver-target pair uses default previous sync");
-        Equal(7, first.Offset, "First receiver-target pair captures offset");
-
-        CedModRewriteState<int, int> existing = CedModRewriteState<int, int>.Capture(
-            true,
-            false,
-            false,
-            true,
-            true,
-            true,
-            91,
-            8);
-        True(existing.IsArmed, "Existing receiver-target pair is eligible");
-        Equal(91, existing.Previous, "Existing receiver-target pair captures previous sync");
-        Equal(8, existing.Offset, "Existing receiver-target pair has independent offset");
-        Equal(7, first.Offset, "Earlier invocation state remains unchanged");
-
-        NotArmed(false, false, false, true, true, "Inactive target");
-        NotArmed(true, true, false, true, true, "Invisible target");
-        NotArmed(true, false, true, true, true, "Near-positioned target");
-        NotArmed(true, false, false, false, true, "Ineligible target");
-        NotArmed(true, false, false, true, false, "Non-finite offset");
-    }
-
-    private static void TestRewriteCommitCoherence()
-    {
-        CedModRewriteCommit<string> passThrough =
-            CedModRewriteCommit<string>.PassThrough("original");
-        True(!passThrough.UpdateCache, "Pass-through does not update cache");
-        Equal("original", passThrough.Outgoing, "Pass-through outgoing value");
-        Equal("original", passThrough.CacheValue, "Pass-through cache value");
-
-        CedModRewriteCommit<string> rewrite =
-            CedModRewriteCommit<string>.Rewrite("adjusted");
-        True(rewrite.UpdateCache, "Rewrite updates cache");
-        Equal("adjusted", rewrite.Outgoing, "Rewrite outgoing value");
-        Equal("adjusted", rewrite.CacheValue, "Rewrite cache matches outgoing value");
-    }
-
-    private static void NotArmed(
-        bool targetActive,
-        bool isInvisible,
-        bool nearPositioning,
-        bool targetEligible,
-        bool offsetFinite,
-        string name)
-    {
-        CedModRewriteState<int, int> state = CedModRewriteState<int, int>.Capture(
-            targetActive,
-            isInvisible,
-            nearPositioning,
-            targetEligible,
-            offsetFinite,
-            true,
-            3,
-            4);
-        True(!state.IsArmed, name + " is not rewritten");
     }
 
     private static void True(bool condition, string name)

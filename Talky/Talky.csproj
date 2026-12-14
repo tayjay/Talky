@@ -6,12 +6,6 @@
         <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
         <Platform Condition=" '$(Platform)' == '' ">x64</Platform>
         <DeployPlugin Condition=" '$(DeployPlugin)' == '' ">false</DeployPlugin>
-        <ScpSlManagedDir Condition=" '$(ScpSlManagedDir)' == '' ">$(SCPSL_MANAGED_DIR)</ScpSlManagedDir>
-        <ScpSlManagedDir Condition=" '$(ScpSlManagedDir)' == '' ">E:\Projects\AnomalyLabs\Server\scpsl-15_0_public-beta\SCPSL_Data\Managed</ScpSlManagedDir>
-        <ExiledDependenciesDir Condition=" '$(ExiledDependenciesDir)' == '' ">$(EXILED_DEPENDENCIES_DIR)</ExiledDependenciesDir>
-        <TalkyReferenceManifest>$(MSBuildProjectDirectory)\..\build\reference-manifest.scpsl-15.0.json</TalkyReferenceManifest>
-        <TalkyPublicizedGameDir Condition=" '$(TalkyPublicizedGameDir)' == '' ">$(MSBuildProjectDirectory)\..\artifacts\references\scpsl-15.0</TalkyPublicizedGameDir>
-        <TalkyGeneratePublicizedGameReference>true</TalkyGeneratePublicizedGameReference>
         <TalkyVerifyReferences>true</TalkyVerifyReferences>
         <TalkyRequireGameReferences>true</TalkyRequireGameReferences>
         <TalkyGenerateBuildInfo>true</TalkyGenerateBuildInfo>
@@ -62,47 +56,47 @@
     </PropertyGroup>
     <ItemGroup>
         <Reference Include="0Harmony">
-          <HintPath>$(ExiledDependenciesDir)\0Harmony.dll</HintPath>
+          <HintPath>$(HarmonyDir)\0Harmony.dll</HintPath>
           <Private>false</Private>
         </Reference>
-        <Reference Include="CommandSystem.Core">
-          <HintPath>$(ScpSlManagedDir)\CommandSystem.Core.dll</HintPath>
+        <Reference Include="CommandSystem.Core, Version=0.0.0.0, Culture=neutral, processorArchitecture=MSIL">
+          <HintPath>$(TalkyExiledReferenceDir)\CommandSystem.Core.dll</HintPath>
           <Private>false</Private>
         </Reference>
         <Reference Include="DigitalDust">
           <HintPath>$(ScpSlManagedDir)\DigitalDust.dll</HintPath>
           <Private>false</Private>
         </Reference>
-        <Reference Include="Exiled.API">
+        <Reference Include="Exiled.API, Version=10.0.0.0, Culture=neutral, processorArchitecture=Amd64">
           <HintPath>$(TalkyExiledReferenceDir)\Exiled.API.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="Exiled.CreditTags">
+        <Reference Include="Exiled.CreditTags, Version=10.0.0.0, Culture=neutral, processorArchitecture=Amd64">
           <HintPath>$(TalkyExiledReferenceDir)\Exiled.CreditTags.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="Exiled.CustomItems">
+        <Reference Include="Exiled.CustomItems, Version=10.0.0.0, Culture=neutral, processorArchitecture=Amd64">
           <HintPath>$(TalkyExiledReferenceDir)\Exiled.CustomItems.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="Exiled.CustomRoles">
+        <Reference Include="Exiled.CustomRoles, Version=10.0.0.0, Culture=neutral, processorArchitecture=Amd64">
           <HintPath>$(TalkyExiledReferenceDir)\Exiled.CustomRoles.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="Exiled.Events">
+        <Reference Include="Exiled.Events, Version=10.0.0.0, Culture=neutral, processorArchitecture=Amd64">
           <HintPath>$(TalkyExiledReferenceDir)\Exiled.Events.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="Exiled.Loader">
+        <Reference Include="Exiled.Loader, Version=10.0.0.0, Culture=neutral, processorArchitecture=Amd64">
           <HintPath>$(TalkyExiledReferenceDir)\Exiled.Loader.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="Exiled.Permissions">
+        <Reference Include="Exiled.Permissions, Version=10.0.0.0, Culture=neutral, processorArchitecture=Amd64">
           <HintPath>$(TalkyExiledReferenceDir)\Exiled.Permissions.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="LabApi">
-          <HintPath>$(ScpSlManagedDir)\LabApi.dll</HintPath>
+        <Reference Include="LabApi, Version=2.0.0.0, Culture=neutral, processorArchitecture=Amd64">
+          <HintPath>$(TalkyExiledReferenceDir)\LabApi.dll</HintPath>
           <Private>false</Private>
         </Reference>
         <Reference Include="LiteNetLib4Mirror">
@@ -117,8 +111,8 @@
           <HintPath>$(ScpSlManagedDir)\Mirror.Components.dll</HintPath>
           <Private>false</Private>
         </Reference>
-        <Reference Include="Northwood.SCPSL">
-          <HintPath>$(TalkyPublicizedGameDir)\Northwood.SCPSL.dll</HintPath>
+        <Reference Include="Northwood.SCPSL, Version=0.0.0.0, Culture=neutral, processorArchitecture=MSIL">
+          <HintPath>$(TalkyPublicizedAssembly)</HintPath>
           <Private>false</Private>
         </Reference>
         <Reference Include="Northwood.UnityTools">
@@ -129,8 +123,8 @@
           <HintPath>$(ScpSlManagedDir)\Northwood.Versioning.dll</HintPath>
           <Private>false</Private>
         </Reference>
-        <Reference Include="NorthwoodLib">
-          <HintPath>$(ScpSlManagedDir)\NorthwoodLib.dll</HintPath>
+        <Reference Include="NorthwoodLib, Version=1.5.0.0, Culture=neutral, processorArchitecture=MSIL">
+          <HintPath>$(TalkyExiledReferenceDir)\NorthwoodLib.dll</HintPath>
           <Private>false</Private>
         </Reference>
         <Reference Include="Pooling">
@@ -153,22 +147,20 @@
           <HintPath>$(ScpSlManagedDir)\UnityEngine.CoreModule.dll</HintPath>
           <Private>false</Private>
         </Reference>
-        <Reference Include="YamlDotNet">
-          <HintPath>$(ScpSlManagedDir)\YamlDotNet.dll</HintPath>
-        <Private>false</Private>
+        <Reference Include="YamlDotNet, Version=11.0.0.0, Culture=neutral, PublicKeyToken=ec19458f3c15af5e, processorArchitecture=MSIL">
+          <HintPath>$(TalkyExiledReferenceDir)\YamlDotNet.dll</HintPath>
+          <Private>false</Private>
         </Reference>
     </ItemGroup>
     <ItemGroup>
-        <Compile Include="Api\AuthoredNarration.cs" />
         <Compile Include="Behaviours\LookOverride.cs" />
         <Compile Include="Behaviours\SpeechTracker.cs" />
         <Compile Include="Bridges\CedModBridge.cs" />
         <Compile Include="Bridges\ExiledBridge.cs" />
         <Compile Include="Bridges\ExiledRegistration.cs" />
-        <Compile Include="Bridges\HarmonyBridge.cs" />
+        <Compile Include="Handlers\LookSyncPatches.cs" />
         <Compile Include="Bridges\LegacyTalkyGuard.cs" />
         <Compile Include="Handlers\FakeLookHandler.cs" />
-        <Compile Include="Handlers\SyncAccessProbe.cs" />
         <Compile Include="Handlers\VoiceChattingHandler.cs" />
         <Compile Include="Performance\TalkyPerformanceMonitor.cs" />
         <Compile Include="Plugin.cs" />
@@ -176,7 +168,6 @@
         <Compile Include="Runtime\TalkyRuntime.cs" />
         <Compile Include="Runtime\TalkyRuntimePolicy.cs" />
         <Compile Include="Settings\SSTalkySettings.cs" />
-        <Compile Include="Voice\OpusDecoder.cs" />
     </ItemGroup>
     <ItemGroup>
       <None Include="App.config" />

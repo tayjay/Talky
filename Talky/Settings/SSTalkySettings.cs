@@ -7,11 +7,9 @@ using PlayerRoles.FirstPersonControl.Thirdperson;
 using PlayerRoles.FirstPersonControl.Thirdperson.Subcontrollers;
 using PlayerRoles.FirstPersonControl.Thirdperson.Subcontrollers.OverlayAnims;
 using Talky.Behaviours;
-using Talky.Performance;
 using UnityEngine;
 using UserSettings.ServerSpecific;
 using Logger = LabApi.Features.Console.Logger;
-using PerformanceCounter = Talky.Performance.PerformanceCounter;
 
 namespace Talky.Settings;
 
@@ -19,7 +17,7 @@ public sealed class SSTalkySettings
 {
     private const int MinEmotion = 0;
     private const int MaxEmotion = 6;
-    private const float GrabCooldown = 1.111f;
+    private const float GrabCooldown = 0.111f;
     private const float EmotionCooldown = 0.5f;
     private const bool EnableTalkingByDefault = true;
 
@@ -214,7 +212,7 @@ public sealed class SSTalkySettings
     private void ApplyUntrackedDefaultPreset(Player player, EmotionPresetType preset, float now)
     {
         _nextEmotionAt[player.NetworkId] = now + EmotionCooldown;
-        if (player.Emotion != preset)
+        if (!SpeechTracker.HasCoveredFace(player.RoleBase) && player.Emotion != preset)
             player.Emotion = preset;
     }
 
@@ -294,7 +292,6 @@ public sealed class SSTalkySettings
         if (!_active || hub == null || setting == null)
             return;
 
-        TalkyPerformanceMonitor monitor = Plugin.Instance?.PerformanceMonitor;
         uint networkId = hub.netId;
         float now = Time.time;
 
@@ -313,10 +310,7 @@ public sealed class SSTalkySettings
                 return;
 
             if (_nextGrabAt.TryGetValue(networkId, out float grabReadyAt) && now < grabReadyAt)
-            {
-                monitor?.Count(PerformanceCounter.GrabThrottled);
                 return;
-            }
 
             _nextGrabAt[networkId] = now + GrabCooldown;
             if (Plugin.Instance?.Config?.EnableGrabAnimation == true)
@@ -331,10 +325,7 @@ public sealed class SSTalkySettings
             // Use the game's clamped selection rather than raw client input.
             int selection = dropdown.SyncSelectionIndexValidated;
             if (!IsValidEmotion(selection))
-            {
-                monitor?.Count(PerformanceCounter.InvalidEmotionSelections);
                 return;
-            }
 
             EmotionPresetType preset = (EmotionPresetType)selection;
 

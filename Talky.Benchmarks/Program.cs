@@ -14,7 +14,7 @@ internal static class Program
     private const int TargetSyncPairVisitsPerScenario = 5000000;
     private const int SyncMeasurementSamples = 40;
     private const int BenchmarkFrameRate = 60;
-    private const int SyncCallbacksPerPairPerFrame = 2;
+    private const int SyncCallbacksPerPairPerFrame = 1;
     private const int VoicePacketsPerSecond = 100;
     private static readonly int[] TypicalPlayerCounts = { 5, 10, 15, 20, 25, 30, 60, 100 };
     private static readonly int[] SyncActiveTargetCounts = { 0, 1, 8, -1 };
@@ -381,7 +381,7 @@ internal static class Program
         Console.WriteLine("Glance scan benchmark (legacy all-player scan vs recent-speaker index)");
         Console.WriteLine("Each row warms both paths, then executes enough full batches for about 20M legacy visits.");
         Console.WriteLine(
-            "Sync model: {0} callbacks per ordered player pair per {1} Hz frame.",
+            "Sync model: {0} selector call per ordered player pair per {1} Hz frame.",
             SyncCallbacksPerPairPerFrame,
             BenchmarkFrameRate);
         Console.WriteLine(
@@ -459,19 +459,10 @@ internal static class Program
 
     private static void RunSyncRewriteKernelBenchmark()
     {
-        ValidateSyncRewriteKernels();
-
-        Console.WriteLine("Sync rewrite kernel benchmark (legacy post-write rebuild vs pre-construction look selector)");
+        Console.WriteLine("Serialized look selector benchmark");
         Console.WriteLine(
-            "Synthetic allocation-free FpcSyncData analogue; excludes event dispatch, Harmony, dictionaries, Unity, and serialization.");
-        Console.WriteLine(
-            "Each row warms both paths, then records {0} paired samples totaling about {1:N0} ordered receiver-target visits per path.",
-            SyncMeasurementSamples,
-            TargetSyncPairVisitsPerScenario);
-        Console.WriteLine(
-            "Both paths include the game's common construction/cache/buffer write. On active pairs, legacy then resets the cache, reconstructs and caches again, and overwrites the buffer; selector applies the look before the common construction and adds no second record or write.");
-        Console.WriteLine(
-            " players active | legacy med/p95 ns / B | selector med/p95 ns / B | med/p95 gain | result | rewrites/batch");
+            "Synthetic ordered pairs including construction and output writes. Excludes Harmony, Unity and network serialization.");
+        Console.WriteLine(" players active | median ns/pair | p95 ns/pair | allocated B | rewrites/batch");
 
         for (int p = 0; p < TypicalPlayerCounts.Length; p++)
         {
@@ -494,144 +485,39 @@ internal static class Program
                         ? requestedActive + "(" + activeTargets + ")"
                         : requestedActive.ToString();
 
-                SyncKernelState legacyState = new SyncKernelState(players, activeTargets);
-                SyncKernelState selectorState = new SyncKernelState(players, activeTargets);
+                SyncKernelState state = new SyncKernelState(players, activeTargets);
                 for (int warmup = 0; warmup < 100; warmup++)
-                {
-                    SyncKernelResult legacyWarmup = RunLegacySyncKernel(legacyState);
-                    SyncKernelResult selectorWarmup = RunSelectorSyncKernel(selectorState);
-                    _workSink += legacyWarmup.Checksum + selectorWarmup.Checksum;
-                }
+                    _workSink += RunSelectorSyncKernel(state).Checksum;
 
                 CollectForMeasurement();
-
                 Stopwatch stopwatch = new Stopwatch();
-                double[] legacySamples = new double[SyncMeasurementSamples];
-                double[] selectorSamples = new double[SyncMeasurementSamples];
-                long legacyChecksum = 0L;
-                long legacyRewrites = 0L;
-                long selectorChecksum = 0L;
-                long selectorRewrites = 0L;
-                long legacyAllocated = 0L;
-                long selectorAllocated = 0L;
-                for (int sample = 0; sample < SyncMeasurementSamples; sample++)
+                double[] samples = new double[SyncMeasurementSamples];
+                long rewrites = 0;
+                long allocated = 0;
+                for (int sample = 0; sample < samples.Length; sample++)
                 {
-                    SyncKernelMeasurement legacy;
-                    SyncKernelMeasurement selector;
-                    if ((sample & 1) == 0)
-                    {
-                        legacy = MeasureLegacySyncKernel(
-                            legacyState,
-                            repetitionsPerSample,
-                            orderedPairs,
-                            stopwatch);
-                        selector = MeasureSelectorSyncKernel(
-                            selectorState,
-                            repetitionsPerSample,
-                            orderedPairs,
-                            stopwatch);
-                    }
-                    else
-                    {
-                        selector = MeasureSelectorSyncKernel(
-                            selectorState,
-                            repetitionsPerSample,
-                            orderedPairs,
-                            stopwatch);
-                        legacy = MeasureLegacySyncKernel(
-                            legacyState,
-                            repetitionsPerSample,
-                            orderedPairs,
-                            stopwatch);
-                    }
-
-                    legacySamples[sample] = legacy.NanosecondsPerPair;
-                    selectorSamples[sample] = selector.NanosecondsPerPair;
-                    legacyChecksum += legacy.Checksum;
-                    selectorChecksum += selector.Checksum;
-                    legacyRewrites += legacy.Rewrites;
-                    selectorRewrites += selector.Rewrites;
-                    legacyAllocated += legacy.AllocatedBytes;
-                    selectorAllocated += selector.AllocatedBytes;
+                    SyncKernelMeasurement result = MeasureSelectorSyncKernel(
+                        state, repetitionsPerSample, orderedPairs, stopwatch);
+                    samples[sample] = result.NanosecondsPerPair;
+                    rewrites += result.Rewrites;
+                    allocated += result.AllocatedBytes;
+                    _workSink += result.Checksum;
                 }
 
-                Array.Sort(legacySamples);
-                Array.Sort(selectorSamples);
-                double legacyMedian = SortedPercentile(legacySamples, 0.5d);
-                double legacyP95 = SortedPercentile(legacySamples, 0.95d);
-                double selectorMedian = SortedPercentile(selectorSamples, 0.5d);
-                double selectorP95 = SortedPercentile(selectorSamples, 0.95d);
-
-                VerifyLiveLookRestored(legacyState);
-                VerifyLiveLookRestored(selectorState);
+                VerifySelectorOutput(state);
                 long expectedRewritesPerBatch = (long)activeTargets * (players - 1);
-                long expectedMeasuredRewrites =
-                    expectedRewritesPerBatch * repetitionsPerSample * SyncMeasurementSamples;
-                if (legacyRewrites != expectedMeasuredRewrites ||
-                    selectorRewrites != expectedMeasuredRewrites)
-                {
-                    throw new InvalidOperationException(
-                        "Sync rewrite benchmark produced an unexpected rewrite count.");
-                }
-                if (legacyChecksum != selectorChecksum)
-                {
-                    throw new InvalidOperationException(
-                        "Measured sync kernels produced different output checksums.");
-                }
-                if (legacyAllocated != 0L || selectorAllocated != 0L)
-                {
-                    throw new InvalidOperationException(
-                        "Sync rewrite kernels allocated during steady-state measurement.");
-                }
+                if (rewrites != expectedRewritesPerBatch * repetitionsPerSample * samples.Length)
+                    throw new InvalidOperationException("Unexpected selector rewrite count.");
+                if (allocated != 0)
+                    throw new InvalidOperationException("Selector allocated during steady-state measurement.");
 
-                _workSink += legacyChecksum + selectorChecksum +
-                             legacyRewrites + selectorRewrites;
-                string comparison = selectorMedian < legacyMedian && selectorP95 < legacyP95
-                    ? "faster"
-                    : selectorMedian <= legacyMedian * 1.02d && selectorP95 <= legacyP95 * 1.02d
-                        ? "noise"
-                        : "REGRESSION";
+                Array.Sort(samples);
                 Console.WriteLine(
-                    " {0,7} {1,6} | {2,8:N2}/{3,8:N2}/{4,3:N0} | {5,8:N2}/{6,8:N2}/{7,3:N0} | {8,5:N2}x/{9,5:N2}x | {10,10} | {11,14:N0}",
-                    players,
-                    activeLabel,
-                    legacyMedian,
-                    legacyP95,
-                    legacyAllocated,
-                    selectorMedian,
-                    selectorP95,
-                    selectorAllocated,
-                    legacyMedian / Math.Max(selectorMedian, double.Epsilon),
-                    legacyP95 / Math.Max(selectorP95, double.Epsilon),
-                    comparison,
-                    expectedRewritesPerBatch);
+                    " {0,7} {1,6} | {2,14:N2} | {3,11:N2} | {4,11:N0} | {5,14:N0}",
+                    players, activeLabel, SortedPercentile(samples, 0.5d), SortedPercentile(samples, 0.95d),
+                    allocated, expectedRewritesPerBatch);
             }
         }
-    }
-
-    private static SyncKernelMeasurement MeasureLegacySyncKernel(
-        SyncKernelState state,
-        int repetitions,
-        int orderedPairs,
-        Stopwatch stopwatch)
-    {
-        long checksum = 0L;
-        long rewrites = 0L;
-        long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
-        stopwatch.Restart();
-        for (int iteration = 0; iteration < repetitions; iteration++)
-        {
-            SyncKernelResult result = RunLegacySyncKernel(state);
-            checksum += result.Checksum;
-            rewrites += result.Rewrites;
-        }
-        stopwatch.Stop();
-        return new SyncKernelMeasurement(
-            stopwatch.Elapsed.TotalMilliseconds * 1000000d /
-            ((long)repetitions * orderedPairs),
-            GC.GetAllocatedBytesForCurrentThread() - allocatedBefore,
-            rewrites,
-            checksum);
     }
 
     private static SyncKernelMeasurement MeasureSelectorSyncKernel(
@@ -663,114 +549,6 @@ internal static class Program
     {
         int index = (int)Math.Ceiling(sorted.Length * percentile) - 1;
         return sorted[Math.Max(0, Math.Min(sorted.Length - 1, index))];
-    }
-
-    private static void ValidateSyncRewriteKernels()
-    {
-        SyncKernelState legacy = new SyncKernelState(10, 8);
-        SyncKernelState selector = new SyncKernelState(10, 8);
-        SyncKernelResult legacyResult = RunLegacySyncKernel(legacy);
-        SyncKernelResult selectorResult = RunSelectorSyncKernel(selector);
-        if (legacyResult.Rewrites != selectorResult.Rewrites)
-            throw new InvalidOperationException("Sync kernels disagree on rewrite count.");
-
-        for (int i = 0; i < legacy.Output.Length; i++)
-        {
-            if (!legacy.Output[i].FieldsEqual(selector.Output[i]) ||
-                !legacy.Previous[i].FieldsEqual(selector.Previous[i]))
-            {
-                throw new InvalidOperationException(
-                    "Legacy rebuild and returned-record selector produced different sync data.");
-            }
-        }
-
-        VerifyLiveLookRestored(legacy);
-        VerifyLiveLookRestored(selector);
-
-        SyncKernelState inactiveLegacy = new SyncKernelState(10, 0);
-        SyncKernelState inactiveSelector = new SyncKernelState(10, 0);
-        SyncKernelResult inactiveLegacyResult = RunLegacySyncKernel(inactiveLegacy);
-        SyncKernelResult inactiveSelectorResult = RunSelectorSyncKernel(inactiveSelector);
-        if (inactiveLegacyResult.Rewrites != 0 || inactiveSelectorResult.Rewrites != 0)
-            throw new InvalidOperationException("Inactive sync kernel unexpectedly rewrote data.");
-        if (inactiveLegacyResult.Checksum != inactiveSelectorResult.Checksum)
-            throw new InvalidOperationException("Inactive sync kernels produced different checksums.");
-        for (int i = 0; i < inactiveLegacy.Output.Length; i++)
-        {
-            if (!inactiveLegacy.Output[i].FieldsEqual(inactiveSelector.Output[i]) ||
-                !inactiveLegacy.Previous[i].FieldsEqual(inactiveSelector.Previous[i]))
-            {
-                throw new InvalidOperationException(
-                    "Inactive legacy and selector kernels produced different sync data.");
-            }
-        }
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static SyncKernelResult RunLegacySyncKernel(SyncKernelState state)
-    {
-        int players = state.PlayerCount;
-        int rewrites = 0;
-        long checksum = 0L;
-        for (int receiver = 0; receiver < players; receiver++)
-        {
-            int pairBase = receiver * players;
-            for (int target = 0; target < players; target++)
-            {
-                if (receiver == target)
-                    continue;
-
-                int pairIndex = pairBase + target;
-                SyntheticSyncData template = state.Original[pairIndex];
-                SyntheticSyncData previous = state.Previous[pairIndex];
-
-                // Model the game's original helper and fanout writes, which happen on both paths.
-                SyntheticSyncData common = ConstructSyncData(
-                    previous,
-                    template,
-                    state.LiveHorizontal[target],
-                    state.LiveVertical[target]);
-                state.Previous[pairIndex] = common;
-                state.Output[pairIndex] = common;
-                if (!state.HasActiveTargets || !state.ActiveTargets[target])
-                {
-                    checksum += common.Horizontal + common.Vertical + common.Position;
-                    continue;
-                }
-
-                // The event path restores the pre-helper cache entry before rebuilding with a
-                // temporary live-look mutation. GetNewSyncData then writes the adjusted cache,
-                // and the handler overwrites the already-populated fanout buffer.
-                state.Previous[pairIndex] = previous;
-                int originalHorizontal = state.LiveHorizontal[target];
-                int originalVertical = state.LiveVertical[target];
-                SyntheticSyncData rewritten;
-                try
-                {
-                    state.LiveHorizontal[target] =
-                        originalHorizontal + state.OffsetHorizontal[target];
-                    state.LiveVertical[target] =
-                        originalVertical + state.OffsetVertical[target];
-                    rewritten = ConstructSyncData(
-                        state.Previous[pairIndex],
-                        template,
-                        state.LiveHorizontal[target],
-                        state.LiveVertical[target]);
-                }
-                finally
-                {
-                    state.LiveHorizontal[target] = originalHorizontal;
-                    state.LiveVertical[target] = originalVertical;
-                }
-
-                state.Previous[pairIndex] = rewritten;
-                state.Output[pairIndex] = rewritten;
-                checksum += rewritten.Horizontal + rewritten.Vertical + rewritten.Position;
-                rewrites++;
-            }
-        }
-
-        return new SyncKernelResult(rewrites, checksum);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -838,16 +616,30 @@ internal static class Program
             original.Sequence);
     }
 
-    private static void VerifyLiveLookRestored(SyncKernelState state)
+    private static void VerifySelectorOutput(SyncKernelState state)
     {
-        for (int i = 0; i < state.PlayerCount; i++)
+        for (int i = 0; i < state.Output.Length; i++)
         {
-            if (state.LiveHorizontal[i] != state.BaselineHorizontal[i] ||
-                state.LiveVertical[i] != state.BaselineVertical[i])
+            int target = i % state.PlayerCount;
+            SyntheticSyncData original = state.Original[i];
+            if (state.LiveHorizontal[target] != original.Horizontal || state.LiveVertical[target] != original.Vertical)
+                throw new InvalidOperationException("Selector changed the live look.");
+
+            if (i / state.PlayerCount == target)
             {
-                throw new InvalidOperationException(
-                    "Legacy sync kernel failed to restore live look state.");
+                if (!state.Output[i].FieldsEqual(original))
+                    throw new InvalidOperationException("Selector changed the player's own record.");
+                continue;
             }
+
+            bool active = state.ActiveTargets[target];
+            SyntheticSyncData expected = new SyntheticSyncData(
+                original.State, original.Flags, original.Position,
+                original.Horizontal + (active ? state.OffsetHorizontal[target] : 0),
+                original.Vertical + (active ? state.OffsetVertical[target] : 0),
+                original.Sequence);
+            if (!state.Output[i].FieldsEqual(expected) || !state.Previous[i].FieldsEqual(expected))
+                throw new InvalidOperationException("Serialized look or cached record differs from the expected pose.");
         }
     }
 
@@ -873,29 +665,14 @@ internal static class Program
         stopwatch.Start();
         for (int i = 0; i < iterations; i++)
         {
-            long started = profiler.BeginSample(PerformanceMetric.DirectRoleSync, 64);
-            profiler.EndSample(PerformanceMetric.DirectRoleSync, started);
-            profiler.Increment(Talky.Performance.PerformanceCounter.SyncEntries);
+            long started = profiler.BeginSample(PerformanceMetric.LookSync, 64);
+            profiler.EndSample(PerformanceMetric.LookSync, started);
+            profiler.Increment(Talky.Performance.PerformanceCounter.LookSelectorCalls);
         }
         stopwatch.Stop();
         double directTotalMilliseconds = stopwatch.Elapsed.TotalMilliseconds;
         long allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
         double microsecondsPerCall = directTotalMilliseconds * 1000d / iterations;
-
-        PerformanceProfiler cedModProfiler = new PerformanceProfiler();
-        allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
-        stopwatch.Restart();
-        for (int i = 0; i < iterations; i++)
-        {
-            long prefix = cedModProfiler.BeginSample(PerformanceMetric.CedModRoleSync, 64);
-            cedModProfiler.Increment(Talky.Performance.PerformanceCounter.SyncEntries);
-            cedModProfiler.EndSample(PerformanceMetric.CedModRoleSync, prefix);
-            long postfix = cedModProfiler.BeginSample(PerformanceMetric.CedModPostfix, 64);
-            cedModProfiler.EndSample(PerformanceMetric.CedModPostfix, postfix);
-        }
-        stopwatch.Stop();
-        long cedModAllocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
-        double cedModMicrosecondsPerPair = stopwatch.Elapsed.TotalMilliseconds * 1000d / iterations;
 
         Console.WriteLine("Profiler: {0:N0} sampled callback observations", iterations);
         Console.WriteLine("  Direct total     : {0,10:N2} ms", directTotalMilliseconds);
@@ -903,45 +680,20 @@ internal static class Program
         Console.WriteLine("  Steady allocation : {0,10:N0} B", allocated);
         Console.WriteLine(
             "  Estimated callback-sampling overhead at {0} Hz " +
-            "({1} callbacks/ordered pair/frame):",
+            "({1} selector call/ordered pair/frame):",
             BenchmarkFrameRate,
             SyncCallbacksPerPairPerFrame);
-        Console.WriteLine("   players | direct ms/frame | CedMod prefix+postfix ms/frame");
-        for (int i = 0; i < TypicalPlayerCounts.Length; i++)
+        Console.WriteLine("   players | look sync ms/frame");
+        foreach (int players in TypicalPlayerCounts)
         {
-            WriteProfilerOverhead(
-                TypicalPlayerCounts[i],
-                microsecondsPerCall,
-                cedModMicrosecondsPerPair);
+            long callbacks = (long)players * (players - 1) * SyncCallbacksPerPairPerFrame;
+            Console.WriteLine("   {0,7} | {1,18:N4}", players, microsecondsPerCall * callbacks / 1000d);
         }
-
-        Console.WriteLine(
-            "  CedMod pair allocation: {0:N0} B; average {1:N3} us/pair",
-            cedModAllocated,
-            cedModMicrosecondsPerPair);
-    }
-
-    private static void WriteProfilerOverhead(
-        int players,
-        double directMicrosecondsPerCall,
-        double cedModMicrosecondsPerPair)
-    {
-        long callbacksPerFrame =
-            (long)players * (players - 1) * SyncCallbacksPerPairPerFrame;
-        double directMillisecondsPerFrame =
-            directMicrosecondsPerCall * callbacksPerFrame / 1000d;
-        double cedModMillisecondsPerFrame =
-            cedModMicrosecondsPerPair * callbacksPerFrame / 1000d;
-        Console.WriteLine(
-            "   {0,7} | {1,15:N4} | {2,32:N4}",
-            players,
-            directMillisecondsPerFrame,
-            cedModMillisecondsPerFrame);
     }
 
     private static void RunVoiceMonitoringBenchmark(int iterations)
     {
-        PerformanceProfiler profiler = new PerformanceProfiler(60, 60);
+        PerformanceProfiler profiler = new PerformanceProfiler(60);
         for (int i = 0; i < 10000; i++)
             RecordVoiceMonitoring(profiler);
         profiler.Reset();
@@ -991,16 +743,6 @@ internal static class Program
             PerformanceMetricCatalog.VoiceSampleEvery);
         profiler.Increment(Talky.Performance.PerformanceCounter.VoicePackets);
 
-        long decodeStarted = profiler.BeginSample(
-            PerformanceMetric.OpusDecode,
-            PerformanceMetricCatalog.VoiceSampleEvery);
-        profiler.EndSample(PerformanceMetric.OpusDecode, decodeStarted);
-
-        long energyStarted = profiler.BeginSample(
-            PerformanceMetric.EnergyUpdate,
-            PerformanceMetricCatalog.VoiceSampleEvery);
-        profiler.EndSample(PerformanceMetric.EnergyUpdate, energyStarted);
-
         profiler.Increment(
             Talky.Performance.PerformanceCounter.DecodedSamples,
             PacketSize);
@@ -1009,7 +751,7 @@ internal static class Program
 
     private static void RunFrameMonitoringBenchmark(int iterations)
     {
-        PerformanceProfiler profiler = new PerformanceProfiler(60, 60);
+        PerformanceProfiler profiler = new PerformanceProfiler(60);
         PerformanceSummaryAccumulator summary = new PerformanceSummaryAccumulator();
         for (int i = 0; i < 10000; i++)
             RecordFrameMonitoring(profiler, summary);
@@ -1051,11 +793,6 @@ internal static class Program
         PerformanceSummaryAccumulator summary)
     {
         _sink += Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
-        long controllerStarted = Stopwatch.GetTimestamp();
-
-        profiler.Increment(Talky.Performance.PerformanceCounter.TrackedPlayers, 30);
-        profiler.Increment(Talky.Performance.PerformanceCounter.RecentSpeakers, 4);
-        profiler.Increment(Talky.Performance.PerformanceCounter.ActiveLookTargets, 8);
         profiler.RecordFrameMilliseconds(1000d / BenchmarkFrameRate);
         summary.RecordEligibleFrame(
             30,
@@ -1066,13 +803,6 @@ internal static class Program
             true);
 
         profiler.TryCloseWindow(Stopwatch.GetTimestamp(), out _);
-        long controllerTicks = Stopwatch.GetTimestamp() - controllerStarted;
-        if (controllerTicks > 0L)
-        {
-            profiler.RecordDurationTicks(
-                PerformanceMetric.ProfilerOverhead,
-                controllerTicks);
-        }
     }
 
     private static float[] CreatePacket()
@@ -1217,8 +947,6 @@ internal static class Program
             PlayerCount = playerCount;
             HasActiveTargets = activeTargetCount > 0;
             ActiveTargets = new bool[playerCount];
-            BaselineHorizontal = new int[playerCount];
-            BaselineVertical = new int[playerCount];
             LiveHorizontal = new int[playerCount];
             LiveVertical = new int[playerCount];
             OffsetHorizontal = new int[playerCount];
@@ -1227,10 +955,8 @@ internal static class Program
             for (int target = 0; target < playerCount; target++)
             {
                 ActiveTargets[target] = target < activeTargetCount;
-                BaselineHorizontal[target] = 1000 + target * 13;
-                BaselineVertical[target] = -500 + target * 7;
-                LiveHorizontal[target] = BaselineHorizontal[target];
-                LiveVertical[target] = BaselineVertical[target];
+                LiveHorizontal[target] = 1000 + target * 13;
+                LiveVertical[target] = -500 + target * 7;
                 OffsetHorizontal[target] = 1 + target % 5;
                 OffsetVertical[target] = -1 - target % 3;
             }
@@ -1249,8 +975,8 @@ internal static class Program
                         (receiver + target) & 3,
                         (receiver * 17 + target * 31) & 7,
                         receiver * 10000 + target * 101,
-                        BaselineHorizontal[target],
-                        BaselineVertical[target],
+                        LiveHorizontal[target],
+                        LiveVertical[target],
                         unchecked((uint)(pairIndex + 1)));
                     Original[pairIndex] = original;
                     Previous[pairIndex] = new SyntheticSyncData(
@@ -1268,8 +994,6 @@ internal static class Program
         public readonly int PlayerCount;
         public readonly bool HasActiveTargets;
         public readonly bool[] ActiveTargets;
-        public readonly int[] BaselineHorizontal;
-        public readonly int[] BaselineVertical;
         public readonly int[] LiveHorizontal;
         public readonly int[] LiveVertical;
         public readonly int[] OffsetHorizontal;

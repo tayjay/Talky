@@ -10,7 +10,7 @@ param(
 
     [string] $ScpSlManagedDir,
 
-    [string] $ExiledDependenciesDir,
+    [Alias('ExiledDependenciesDir')][string] $HarmonyDir,
 
     [string] $TalkyExiledReferenceDir,
 
@@ -67,12 +67,12 @@ function Get-ReferencePath {
 
             return Get-FullPath -BasePath $ScpSlManagedDir -ChildPath ([string] $Reference.path)
         }
-        'exiledDependencies' {
-            if ([string]::IsNullOrWhiteSpace($ExiledDependenciesDir)) {
-                throw "ExiledDependenciesDir is required to verify '$($Reference.id)'."
+        'harmony' {
+            if ([string]::IsNullOrWhiteSpace($HarmonyDir)) {
+                throw "HarmonyDir is required to verify '$($Reference.id)'."
             }
 
-            return Get-FullPath -BasePath $ExiledDependenciesDir -ChildPath ([string] $Reference.path)
+            return Get-FullPath -BasePath $HarmonyDir -ChildPath ([string] $Reference.path)
         }
         'publicizedGame' {
             if ([string]::IsNullOrWhiteSpace($TalkyPublicizedGameDir)) {
@@ -94,7 +94,7 @@ function Get-ProjectHintIdentity {
     )
 
     $scpslPrefix = '$(ScpSlManagedDir)'
-    $exiledPrefix = '$(ExiledDependenciesDir)'
+    $harmonyPrefix = '$(HarmonyDir)'
     $publicizedPrefix = '$(TalkyPublicizedGameDir)'
 
     if ($HintPath.StartsWith($publicizedPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -115,24 +115,24 @@ function Get-ProjectHintIdentity {
         return [pscustomobject]@{ Source = 'scpslManaged'; Path = Get-NormalizedRelativePath $relative }
     }
 
-    if ($HintPath.StartsWith($exiledPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-        if ([string]::IsNullOrWhiteSpace($ExiledDependenciesDir)) {
-            throw "Project reference '$HintPath' requires ExiledDependenciesDir."
+    if ($HintPath.StartsWith($harmonyPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        if ([string]::IsNullOrWhiteSpace($HarmonyDir)) {
+            throw "Project reference '$HintPath' requires HarmonyDir."
         }
 
-        $relative = $HintPath.Substring($exiledPrefix.Length).TrimStart('\', '/')
-        return [pscustomobject]@{ Source = 'exiledDependencies'; Path = Get-NormalizedRelativePath $relative }
+        $relative = $HintPath.Substring($harmonyPrefix.Length).TrimStart('\', '/')
+        return [pscustomobject]@{ Source = 'harmony'; Path = Get-NormalizedRelativePath $relative }
     }
 
     if ($HintPath -eq '$(TalkyPublicizedAssembly)') {
         $HintPath = if ([string]::IsNullOrWhiteSpace($TalkyPublicizedAssembly)) {
-            Join-Path $script:RepositoryRootFull 'packages\ExMod.Exiled.9.15.2\lib\net48\Assembly-CSharp-Publicized.dll'
+            Join-Path $script:RepositoryRootFull 'packages\ExMod.Exiled.10.0.0-beta1\lib\net48\Northwood.SCPSL-Publicized.dll'
         } else { $TalkyPublicizedAssembly }
     }
     $talkyExiledPrefix = '$(TalkyExiledReferenceDir)'
     if ($HintPath.StartsWith($talkyExiledPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
         $referenceRoot = if ([string]::IsNullOrWhiteSpace($TalkyExiledReferenceDir)) {
-            Join-Path $script:RepositoryRootFull 'packages\ExMod.Exiled.9.15.2\lib\net48'
+            Join-Path $script:RepositoryRootFull 'packages\ExMod.Exiled.10.0.0-beta1\lib\net48'
         } else { $TalkyExiledReferenceDir }
         $HintPath = Join-Path $referenceRoot ($HintPath.Substring($talkyExiledPrefix.Length).TrimStart('\', '/'))
     }
@@ -274,6 +274,24 @@ function Get-NuGetPackageIdentity {
     }
 }
 
+function Assert-ArchiveEntry {
+    param([IO.Stream] $Stream, [string] $AssetPath, $Reference)
+
+    $archive = [IO.Compression.ZipArchive]::new($Stream, [IO.Compression.ZipArchiveMode]::Read, $true)
+    try {
+        $entries = @($archive.Entries | Where-Object { $_.FullName -ceq $AssetPath })
+        if ($entries.Count -ne 1) { throw "Expected exactly one archive asset '$AssetPath'." }
+        Assert-Equal -Label "$($Reference.id) archive entry size" -Expected $Reference.size -Actual $entries[0].Length
+        $entry = $entries[0].Open()
+        try {
+            $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($entry))
+            Assert-Equal -Label "$($Reference.id) archive entry SHA-256" -Expected $Reference.sha256 -Actual $hash
+        }
+        finally { $entry.Dispose() }
+    }
+    finally { $archive.Dispose() }
+}
+
 function Assert-ReferenceOriginEvidence {
     param(
         [Parameter(Mandatory = $true)] $Reference,
@@ -317,70 +335,43 @@ function Assert-ReferenceOriginEvidence {
         return
     }
 
-    Add-Type -AssemblyName System.IO.Compression
-    $temporaryPackage = [System.IO.Path]::Combine(
-        [System.IO.Path]::GetTempPath(),
-        "talky-origin-$([guid]::NewGuid().ToString('N')).nupkg")
-    try {
+    # Verify each unique download and repository signature once per invocation.
+    # Every individual entry still needs its own byte-for-byte comparison.
+    $key = "$($downloadUri.AbsoluteUri)|$($evidence.nupkgSha256)"
+    if (-not $script:VerifiedPackages.ContainsKey($key)) {
+        Add-Type -AssemblyName System.IO.Compression
+        $temporaryPackage = [System.IO.Path]::Combine(
+            [System.IO.Path]::GetTempPath(),
+            "talky-origin-$([guid]::NewGuid().ToString('N')).nupkg")
         try {
-            Invoke-WebRequest -Uri $downloadUri.AbsoluteUri -OutFile $temporaryPackage -TimeoutSec 60 -MaximumRedirection 0
-        }
-        catch {
-            throw "Reference '$($Reference.id)' official NuGet origin download failed closed: $($_.Exception.Message)"
-        }
-
-        Assert-Equal -Label "$($Reference.id) official package SHA-256" -Expected ([string] $evidence.nupkgSha256) -Actual ((Get-FileHash -LiteralPath $temporaryPackage -Algorithm SHA256).Hash)
-        $stream = [System.IO.File]::OpenRead($temporaryPackage)
-        try {
-            $archive = [System.IO.Compression.ZipArchive]::new(
-                $stream,
-                [System.IO.Compression.ZipArchiveMode]::Read,
-                $false)
             try {
-                $entries = @($archive.Entries | Where-Object {
-                        [string]::Equals($_.FullName, $assetPath, [System.StringComparison]::Ordinal)
-                    })
-                if ($entries.Count -ne 1) {
-                    throw "Reference '$($Reference.id)' official package must contain exactly one '$assetPath' asset; found $($entries.Count)."
-                }
+                Invoke-WebRequest -Uri $downloadUri.AbsoluteUri -OutFile $temporaryPackage -TimeoutSec 60 -MaximumRedirection 0
+            }
+            catch {
+                throw "Reference '$($Reference.id)' official NuGet origin download failed closed: $($_.Exception.Message)"
+            }
 
-                Assert-Equal -Label "$($Reference.id) official asset size" -Expected ([string] $evidence.assetSize) -Actual ([string] $entries[0].Length)
-                $entryStream = $entries[0].Open()
-                try {
-                    $sha = [System.Security.Cryptography.SHA256]::Create()
-                    try {
-                        $assetHash = [Convert]::ToHexString($sha.ComputeHash($entryStream))
-                    }
-                    finally {
-                        $sha.Dispose()
-                    }
-                }
-                finally {
-                    $entryStream.Dispose()
-                }
-                Assert-Equal -Label "$($Reference.id) official asset SHA-256" -Expected ([string] $Reference.sha256) -Actual $assetHash
+            Assert-Equal -Label "$($Reference.id) official package SHA-256" -Expected ([string] $evidence.nupkgSha256) -Actual ((Get-FileHash -LiteralPath $temporaryPackage -Algorithm SHA256).Hash)
+            $verificationOutput = @(& dotnet nuget verify $temporaryPackage --all 2>&1)
+            if ($LASTEXITCODE -ne 0) {
+                throw "NuGet signature verification failed for the official '$($Reference.id)' origin archive: $($verificationOutput -join [Environment]::NewLine)"
             }
-            finally {
-                $archive.Dispose()
+            if (-not (($verificationOutput -join [Environment]::NewLine) -match '(?m)^Signature type:\s+Repository\s*$')) {
+                throw "Official '$($Reference.id)' origin archive does not satisfy the repository-signed policy."
             }
+            $script:VerifiedPackages[$key] = [IO.File]::ReadAllBytes($temporaryPackage)
         }
         finally {
-            $stream.Dispose()
-        }
-
-        $verificationOutput = @(& dotnet nuget verify $temporaryPackage --all 2>&1)
-        if ($LASTEXITCODE -ne 0) {
-            throw "NuGet signature verification failed for the official '$($Reference.id)' origin archive: $($verificationOutput -join [Environment]::NewLine)"
-        }
-        if (-not (($verificationOutput -join [Environment]::NewLine) -match '(?m)^Signature type:\s+Repository\s*$')) {
-            throw "Official '$($Reference.id)' origin archive does not satisfy the repository-signed policy."
+            if (Test-Path -LiteralPath $temporaryPackage -PathType Leaf) {
+                Remove-Item -LiteralPath $temporaryPackage -Force
+            }
         }
     }
-    finally {
-        if (Test-Path -LiteralPath $temporaryPackage -PathType Leaf) {
-            Remove-Item -LiteralPath $temporaryPackage -Force
-        }
+    $stream = [IO.MemoryStream]::new($script:VerifiedPackages[$key], $false)
+    try {
+        Assert-ArchiveEntry -Stream $stream -AssetPath $assetPath -Reference $Reference
     }
+    finally { $stream.Dispose() }
 }
 
 $script:RepositoryRootFull = [System.IO.Path]::GetFullPath($RepositoryRoot)
@@ -394,6 +385,10 @@ if ([int] $manifest.schemaVersion -ne 1) {
     throw "Unsupported reference manifest schema '$($manifest.schemaVersion)'."
 }
 
+if ($VerifyPackageSignature -or $VerifyPackageOrigins) {
+    $coverage = & (Join-Path $PSScriptRoot 'get-reference-coverage.ps1') -ManifestPath $manifestFullPath -Manifest $manifest
+    if ($coverage.unresolvedIds.Count -ne 0) { throw "Unresolved release references: $($coverage.unresolvedIds -join ', ')." }
+}
 $msbuildFullPath = [System.IO.Path]::GetFullPath($MSBuildPath)
 $cscFullPath = [System.IO.Path]::GetFullPath($CscPath)
 if (-not $SkipToolchainVerification) {
@@ -407,6 +402,7 @@ if (-not $SkipToolchainVerification) {
     Assert-Equal -Label 'Roslyn top-level tree SHA-256' -Expected ([string] $manifest.toolchain.roslynTopLevel.treeSha256) -Actual ([string] $roslynIdentity.TreeSha256)
 }
 
+$script:VerifiedPackages = @{}
 $allReferences = @($manifest.references)
 $referencesToVerify = $allReferences
 
@@ -534,6 +530,16 @@ foreach ($package in $manifestPackages) {
     $packageIdentity = Get-NuGetPackageIdentity -Path $nupkgPath
     Assert-Equal -Label "$($package.id) nuspec ID" -Expected ([string] $package.id) -Actual ([string] $packageIdentity.Id)
     Assert-Equal -Label "$($package.id) nuspec version" -Expected ([string] $package.version) -Actual ([string] $packageIdentity.Version)
+
+    $stream = [IO.File]::OpenRead($nupkgPath)
+    try {
+        foreach ($ref in $allReferences) {
+            if ($ref.source -eq 'repository' -and $ref.path.StartsWith("$($package.path)/", [StringComparison]::Ordinal)) {
+                Assert-ArchiveEntry -Stream $stream -Reference $ref -AssetPath $ref.path.Substring($package.path.Length + 1)
+            }
+        }
+    }
+    finally { $stream.Dispose() }
 
     $packageDllDirectory = Join-Path $packageDirectory 'lib\net48'
     $actualPackageDlls = @(Get-ChildItem -LiteralPath $packageDllDirectory -Filter '*.dll' -File | ForEach-Object { $_.FullName })

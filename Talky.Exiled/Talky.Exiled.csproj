@@ -43,55 +43,55 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
     <ItemGroup>
-        <Reference Include="Assembly-CSharp, Version=0.0.0.0, Culture=neutral, processorArchitecture=MSIL">
-          <HintPath>$(TalkyPublicizedAssembly)</HintPath>
-        <Private>false</Private>
-        </Reference>
         <Reference Include="CommandSystem.Core, Version=0.0.0.0, Culture=neutral, processorArchitecture=MSIL">
           <HintPath>$(TalkyExiledReferenceDir)\CommandSystem.Core.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="Exiled.API">
+        <Reference Include="Exiled.API, Version=10.0.0.0, Culture=neutral, processorArchitecture=Amd64">
           <HintPath>$(TalkyExiledReferenceDir)\Exiled.API.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="Exiled.CreditTags">
+        <Reference Include="Exiled.CreditTags, Version=10.0.0.0, Culture=neutral, processorArchitecture=Amd64">
           <HintPath>$(TalkyExiledReferenceDir)\Exiled.CreditTags.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="Exiled.CustomItems">
+        <Reference Include="Exiled.CustomItems, Version=10.0.0.0, Culture=neutral, processorArchitecture=Amd64">
           <HintPath>$(TalkyExiledReferenceDir)\Exiled.CustomItems.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="Exiled.CustomRoles">
+        <Reference Include="Exiled.CustomRoles, Version=10.0.0.0, Culture=neutral, processorArchitecture=Amd64">
           <HintPath>$(TalkyExiledReferenceDir)\Exiled.CustomRoles.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="Exiled.Events">
+        <Reference Include="Exiled.Events, Version=10.0.0.0, Culture=neutral, processorArchitecture=Amd64">
           <HintPath>$(TalkyExiledReferenceDir)\Exiled.Events.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="Exiled.Loader">
+        <Reference Include="Exiled.Loader, Version=10.0.0.0, Culture=neutral, processorArchitecture=Amd64">
           <HintPath>$(TalkyExiledReferenceDir)\Exiled.Loader.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="Exiled.Permissions">
+        <Reference Include="Exiled.Permissions, Version=10.0.0.0, Culture=neutral, processorArchitecture=Amd64">
           <HintPath>$(TalkyExiledReferenceDir)\Exiled.Permissions.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="LabApi, Version=1.1.7.0, Culture=neutral, processorArchitecture=Amd64">
+        <Reference Include="LabApi, Version=2.0.0.0, Culture=neutral, processorArchitecture=Amd64">
           <HintPath>$(TalkyExiledReferenceDir)\LabApi.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
-        <Reference Include="NorthwoodLib, Version=1.4.0.0, Culture=neutral, processorArchitecture=MSIL">
+        <Reference Include="Northwood.SCPSL, Version=0.0.0.0, Culture=neutral, processorArchitecture=MSIL">
+          <HintPath>$(TalkyPublicizedAssembly)</HintPath>
+          <Private>false</Private>
+        </Reference>
+        <Reference Include="NorthwoodLib, Version=1.5.0.0, Culture=neutral, processorArchitecture=MSIL">
           <HintPath>$(TalkyExiledReferenceDir)\NorthwoodLib.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
         <Reference Include="System"/>
         <Reference Include="System.Core"/>
         <Reference Include="YamlDotNet, Version=11.0.0.0, Culture=neutral, PublicKeyToken=ec19458f3c15af5e, processorArchitecture=MSIL">
           <HintPath>$(TalkyExiledReferenceDir)\YamlDotNet.dll</HintPath>
-        <Private>false</Private>
+          <Private>false</Private>
         </Reference>
     </ItemGroup>
     <ItemGroup>

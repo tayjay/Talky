@@ -25,7 +25,7 @@ public sealed class TalkyExiledPlugin : Plugin<TalkyExiledConfig>
     public override string Author => TalkyBridge.Author;
     public override Version Version => TalkyBridge.Version ?? base.Version;
     public override PluginPriority Priority => PluginPriority.Default;
-    public override Version RequiredExiledVersion { get; } = new Version(9, 14, 2);
+    public override Version RequiredExiledVersion { get; } = new Version(10, 0, 0);
 
     public override void OnEnabled()
     {

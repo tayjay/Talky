@@ -12,7 +12,6 @@ public enum CedModPluginState
 
 public enum CedModLookSyncMode
 {
-    StockSync = 0,
     CedModFakeSync = 1,
     CedModUnsupported = 2,
     StockHarmony = 3,
@@ -26,7 +25,6 @@ public enum CedModCompatibilityReason
     ConfigurationUnreadable = 3,
     MultipleInstallations = 4,
     PatchUnavailable = 5,
-    HarmonyPreferenceDisabled = 6,
 }
 
 public readonly struct CedModSelection
@@ -51,9 +49,6 @@ public readonly struct CedModLookSyncPlan
 
     public CedModLookSyncMode Mode { get; }
     public CedModCompatibilityReason Reason { get; }
-    public bool UseStockEvents => Mode == CedModLookSyncMode.StockSync;
-    public bool UseStockPatch => Mode == CedModLookSyncMode.StockHarmony;
-    public bool UseCedModPatch => Mode == CedModLookSyncMode.CedModFakeSync;
 }
 
 public static class CedModCompatibilityPolicy
@@ -121,29 +116,6 @@ public static class CedModCompatibilityPolicy
         CedModSelection selection,
         bool patchApplied)
     {
-        // Preserve the original contract: stock selections use the event path,
-        // while CedMod fake sync consumes the supplied patch result.
-        bool preferHarmonyLookSync = selection.State == CedModPluginState.FakeSync;
-        return Resolve(selection, preferHarmonyLookSync, patchApplied);
-    }
-
-    public static CedModLookSyncPlan Resolve(
-        CedModSelection selection,
-        bool preferHarmonyLookSync,
-        bool patchApplied)
-    {
-        // Callers without an explicit absence/ownership observation retain the
-        // conservative patch-failure behavior.
-        return Resolve(selection, preferHarmonyLookSync, patchApplied, true, false);
-    }
-
-    public static CedModLookSyncPlan Resolve(
-        CedModSelection selection,
-        bool preferHarmonyLookSync,
-        bool patchApplied,
-        bool harmonyPresent,
-        bool patchOwnershipPossible)
-    {
         if (!IsCoherent(selection))
         {
             return new CedModLookSyncPlan(
@@ -151,64 +123,20 @@ public static class CedModCompatibilityPolicy
                 CedModCompatibilityReason.ConfigurationUnreadable);
         }
 
-        if ((patchOwnershipPossible && (!preferHarmonyLookSync || !patchApplied)) ||
-            (patchApplied && !harmonyPresent))
+        if (selection.State == CedModPluginState.Unreadable)
+            return new CedModLookSyncPlan(CedModLookSyncMode.CedModUnsupported, selection.Reason);
+
+        if (!patchApplied)
         {
             return new CedModLookSyncPlan(
                 CedModLookSyncMode.CedModUnsupported,
                 CedModCompatibilityReason.PatchUnavailable);
         }
 
-        switch (selection.State)
-        {
-            case CedModPluginState.NotPresent:
-            case CedModPluginState.StockSync:
-                if (!preferHarmonyLookSync)
-                {
-                    return new CedModLookSyncPlan(
-                        CedModLookSyncMode.StockSync,
-                        selection.Reason);
-                }
-
-                if (!patchApplied && !harmonyPresent && !patchOwnershipPossible)
-                {
-                    // The stock event path is safe when no Harmony implementation
-                    // can hold Talky patches. An installed but incompatible runtime
-                    // still fails closed below.
-                    return new CedModLookSyncPlan(
-                        CedModLookSyncMode.StockSync,
-                        CedModCompatibilityReason.PatchUnavailable);
-                }
-
-                return patchApplied
-                    ? new CedModLookSyncPlan(
-                        CedModLookSyncMode.StockHarmony,
-                        selection.Reason)
-                    : new CedModLookSyncPlan(
-                        CedModLookSyncMode.CedModUnsupported,
-                        CedModCompatibilityReason.PatchUnavailable);
-            case CedModPluginState.FakeSync:
-                if (!preferHarmonyLookSync)
-                {
-                    return new CedModLookSyncPlan(
-                        CedModLookSyncMode.CedModUnsupported,
-                        CedModCompatibilityReason.HarmonyPreferenceDisabled);
-                }
-
-                return patchApplied
-                    ? new CedModLookSyncPlan(
-                        CedModLookSyncMode.CedModFakeSync,
-                        CedModCompatibilityReason.FakeSyncEnabled)
-                    : new CedModLookSyncPlan(
-                        CedModLookSyncMode.CedModUnsupported,
-                        CedModCompatibilityReason.PatchUnavailable);
-            default:
-                return new CedModLookSyncPlan(
-                    CedModLookSyncMode.CedModUnsupported,
-                    selection.Reason == CedModCompatibilityReason.MultipleInstallations
-                        ? CedModCompatibilityReason.MultipleInstallations
-                        : CedModCompatibilityReason.ConfigurationUnreadable);
-        }
+        CedModLookSyncMode mode = selection.State == CedModPluginState.FakeSync
+            ? CedModLookSyncMode.CedModFakeSync
+            : CedModLookSyncMode.StockHarmony;
+        return new CedModLookSyncPlan(mode, selection.Reason);
     }
 
     private static bool IsKnown(CedModPluginState state) =>

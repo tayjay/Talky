@@ -9,6 +9,8 @@ param(
 
     [string] $RepositoryRoot = (Split-Path -Parent $PSScriptRoot),
 
+    [switch] $RequireIndependentCoverage,
+
     [switch] $AllowDirtyProvenance
 )
 
@@ -71,7 +73,7 @@ Assert-Equal -Label 'provenance platform' -Expected 'x64' -Actual ([string] $pro
 Assert-Equal -Label 'provenance solution' -Expected 'Talky.sln' -Actual ([string] $provenance.build.solution)
 Assert-Equal -Label 'provenance artifact name' -Expected $expectedArtifactName -Actual ([string] $provenance.artifact.name)
 Assert-Equal -Label 'provenance assembly name' -Expected $expectedAssemblyName -Actual ([string] $provenance.artifact.assemblyName)
-Assert-Equal -Label 'binding AssemblyVersion' -Expected '1.0.0.2' -Actual ([string] $provenance.artifact.assemblyVersion)
+Assert-Equal -Label 'binding AssemblyVersion' -Expected '1.0.0.0' -Actual ([string] $provenance.artifact.assemblyVersion)
 if (-not [bool] $provenance.build.deterministicRequested -or
     -not [bool] $provenance.build.continuousIntegrationBuild -or
     -not [bool] $provenance.build.unsafeCodeAllowed -or
@@ -98,7 +100,7 @@ if (-not [bool] $provenance.inputs.packageOriginsVerified) {
 }
 $harmonyPatchRuntime = $provenance.verification.harmonyPatchRuntime
 if ($null -eq $harmonyPatchRuntime -or
-    [string] $harmonyPatchRuntime.fileName -ne 'Assembly-CSharp.dll' -or
+    [string] $harmonyPatchRuntime.fileName -ne 'Northwood.SCPSL.dll' -or
     [string] $harmonyPatchRuntime.sha256 -notmatch '^[0-9A-F]{64}$' -or
     [long] $harmonyPatchRuntime.size -le 0 -or
     [string] $harmonyPatchRuntime.mvid -notmatch '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$' -or
@@ -113,9 +115,10 @@ Assert-Equal -Label 'Harmony patch-test reported runtime size' -Expected ([strin
 Assert-Equal -Label 'Harmony patch-test reported runtime MVID' -Expected ([string] $harmonyPatchRuntime.mvid) -Actual ([string] $harmonyPatchRuntime.patchTestReportedMvid)
 if (-not [bool] $provenance.verification.advisoryScan.performed -or
     -not [bool] $provenance.verification.advisoryScan.clean -or
-    -not [bool] $provenance.verification.advisoryScan.componentCoverageComplete -or
+    $provenance.verification.advisoryScan.policySatisfied -isnot [bool] -or
+    -not $provenance.verification.advisoryScan.policySatisfied -or
     -not [bool] $provenance.verification.advisoryScan.releaseEligible) {
-    throw 'Deployment-grade packages require a performed, clean, complete per-binary advisory scan.'
+    throw 'Deployment-grade packages require a performed, clean advisory scan under the pinned release policy.'
 }
 Assert-Equal -Label 'advisory report name' -Expected 'advisory-scan.json' -Actual ([string] $provenance.verification.advisoryScan.report)
 
@@ -135,7 +138,8 @@ $expectedFiles.Add('provenance.json')
 $expectedFiles.Add('bom.cdx.json')
 $expectedFiles.Add('advisory-scan.json')
 if ($null -ne $provenance.artifact.pdb) {
-    $expectedFiles.Add([string] $provenance.artifact.pdb.name)
+    Assert-Equal -Label 'PDB file name' -Expected 'Talky.pdb' -Actual $provenance.artifact.pdb.name
+    $expectedFiles.Add('Talky.pdb')
 }
 
 $packageDirectoryInfo = Get-Item -LiteralPath $packageDirectoryFull -Force
@@ -245,8 +249,8 @@ $advisoryReportPath = Join-Path $packageDirectoryFull 'advisory-scan.json'
 $advisoryReportHash = (Get-FileHash -LiteralPath $advisoryReportPath -Algorithm SHA256).Hash
 Assert-Equal -Label 'advisory report SHA-256' -Expected ([string] $provenance.verification.advisoryScan.reportSha256) -Actual $advisoryReportHash
 $advisoryReport = Get-Content -LiteralPath $advisoryReportPath -Raw | ConvertFrom-Json -Depth 64
-if ([int] $advisoryReport.schemaVersion -ne 2 -or -not [bool] $advisoryReport.performed) {
-    throw 'Advisory report must use schema 2 and attest a performed scan.'
+if ([int] $advisoryReport.schemaVersion -ne 3 -or [bool] $advisoryReport.auditOnly -or -not [bool] $advisoryReport.performed) {
+    throw 'Advisory report must use schema 3 and attest a performed release scan.'
 }
 Assert-Equal -Label 'advisory scanner' -Expected 'GitHub Global Security Advisories' -Actual ([string] $advisoryReport.scanner.name)
 Assert-Equal -Label 'advisory endpoint' -Expected 'https://api.github.com/advisories' -Actual ([string] $advisoryReport.scanner.endpoint)
@@ -272,8 +276,9 @@ Assert-Equal -Label 'advisory type policy' -Expected 'reviewed' -Actual ([string
 if ([bool] $advisoryReport.policy.includeWithdrawn) {
     throw 'Advisory report policy must exclude withdrawn advisories.'
 }
-if (-not [bool] $advisoryReport.policy.requireIndependentCoverageForEveryReference) {
-    throw 'Advisory report policy must require independent coverage for every exact binary reference.'
+if ($advisoryReport.policy.requireIndependentCoverageForNonHostReferences -isnot [bool] -or
+    -not $advisoryReport.policy.requireIndependentCoverageForNonHostReferences) {
+    throw 'Advisory report must require independent coverage for all non-host references.'
 }
 $severitySet = @($advisoryReport.policy.severities | ForEach-Object { ([string] $_).ToLowerInvariant() } | Sort-Object -Unique)
 if (($severitySet -join ',') -ne 'critical,high') {
@@ -310,42 +315,42 @@ if (($actualPurls -join "`n") -ne ($expectedPurls -join "`n")) {
     throw 'Advisory report did not query every unique NuGet purl from the reference manifest.'
 }
 
-$expectedUnmapped = [System.Collections.Generic.List[string]]::new()
-foreach ($reference in @($manifest.references)) {
-    if ($null -ne $reference.PSObject.Properties['packageUrl']) {
-        continue
-    }
-    $containedInPurl = $null
-    if ([string] $reference.source -eq 'repository') {
-        $referencePath = ([string] $reference.path).Replace('\', '/')
-        foreach ($package in @($manifest.packages)) {
-            $packagePath = ([string] $package.path).Replace('\', '/').TrimEnd('/') + '/'
-            if ($referencePath.StartsWith($packagePath, [System.StringComparison]::OrdinalIgnoreCase)) {
-                $containedInPurl = [string] $package.packageUrl
-                break
-            }
-        }
-    }
-    $status = if ($null -eq $containedInPurl) { 'unresolved-no-public-ecosystem-mapping' } else { 'unresolved-no-direct-component-purl' }
-    $expectedUnmapped.Add("$($reference.id)|$($reference.sha256)|$($reference.source)|$status|$containedInPurl".ToUpperInvariant())
+$coverage = & (Join-Path $PSScriptRoot 'get-reference-coverage.ps1') -ManifestPath $manifestPath -Manifest $manifest
+$scan = $provenance.verification.advisoryScan
+$reported = $advisoryReport.componentCoverage
+if ($coverage.unresolvedIds.Count -or @($advisoryReport.unresolvedReferenceIds).Count) {
+    throw 'Unresolved binary references block release.'
 }
-$actualUnmapped = @($advisoryReport.exactHashReferencesWithoutDirectPurl | ForEach-Object {
-        "$($_.id)|$($_.sha256)|$($_.source)|$($_.mappingStatus)|$($_.containedInPurl)".ToUpperInvariant()
-    } | Sort-Object -Unique)
-$expectedUnmappedSet = @($expectedUnmapped | Sort-Object -Unique)
-if (($actualUnmapped -join "`n") -ne ($expectedUnmappedSet -join "`n")) {
-    throw 'Advisory report did not explicitly classify every exact-hash reference without a direct purl.'
+if (($RequireIndependentCoverage -or $advisoryReport.policy.requireIndependentCoverageForEveryReference) -and
+    -not $coverage.independentCoverageComplete) {
+    throw "Strict coverage failed. $($coverage.externalReferences.Count) host references have no independent advisory coverage."
+}
+Assert-Equal -Label 'input runtime' -Expected $manifest.runtimeVersion -Actual $provenance.inputs.runtimeVersion
+Assert-Equal -Label 'advisory runtime' -Expected $manifest.runtimeVersion -Actual $advisoryReport.policy.runtimeVersion
+Assert-Equal -Label 'advisory host inventory SHA-256' -Expected $coverage.inventorySha256 -Actual $advisoryReport.policy.hostInventorySha256
+Assert-Equal -Label 'provenance host inventory SHA-256' -Expected $coverage.inventorySha256 -Actual $scan.hostInventorySha256
+Assert-Equal -Label 'provenance external reference count' -Expected $coverage.externalReferences.Count -Actual $scan.externalReferenceCount
+Assert-Equal -Label 'advisory external reference count' -Expected $coverage.externalReferences.Count -Actual $reported.externalReferenceCount
+Assert-Equal -Label 'advisory independent coverage' -Expected $coverage.independentCoverageComplete -Actual $reported.complete
+Assert-Equal -Label 'provenance independent coverage' -Expected $coverage.independentCoverageComplete -Actual $scan.componentCoverageComplete
+$expectedExternal = ConvertTo-Json -InputObject $coverage.externalReferences -Depth 8 -Compress
+$reportedExternal = ConvertTo-Json -InputObject $advisoryReport.externalReferencesWithoutDirectPurl -Depth 8 -Compress
+if ($reportedExternal -cne $expectedExternal) {
+    throw 'Advisory report must identify every exact external reference and its runtime counterpart.'
+}
+$game = $manifest.references | Where-Object id -eq 'Game.Northwood.SCPSL'
+foreach ($field in 'sha256', 'size', 'mvid') {
+    Assert-Equal -Label "Harmony runtime $field" -Expected $game.$field -Actual $harmonyPatchRuntime.$field
 }
 Assert-Equal -Label 'advisory manifest reference count' -Expected ([string] @($manifest.references).Count) -Actual ([string] $advisoryReport.componentCoverage.manifestReferenceCount)
 Assert-Equal -Label 'advisory direct-purl reference count' -Expected ([string] (@($manifest.references | Where-Object { $null -ne $_.PSObject.Properties['packageUrl'] }).Count)) -Actual ([string] $advisoryReport.componentCoverage.directPurlReferenceCount)
 Assert-Equal -Label 'advisory origin-evidence reference count' -Expected ([string] (@($manifest.references | Where-Object { $null -ne $_.PSObject.Properties['originEvidence'] }).Count)) -Actual ([string] $advisoryReport.componentCoverage.originEvidenceReferenceCount)
-Assert-Equal -Label 'advisory unresolved reference count' -Expected ([string] $expectedUnmappedSet.Count) -Actual ([string] $advisoryReport.componentCoverage.unresolvedReferenceCount)
+Assert-Equal -Label 'advisory unresolved reference count' -Expected ([string] $coverage.unresolvedIds.Count) -Actual ([string] $advisoryReport.componentCoverage.unresolvedReferenceCount)
 Assert-Equal -Label 'advisory queried purl count' -Expected ([string] $expectedPurls.Count) -Actual ([string] $advisoryReport.componentCoverage.queriedUniquePurlCount)
-if ($expectedUnmappedSet.Count -ne 0 -or
-    -not [bool] $advisoryReport.componentCoverage.complete -or
-    -not [bool] $advisoryReport.clean -or
-    -not [bool] $advisoryReport.releaseEligible) {
-    throw "Deployment-grade package is blocked: $($expectedUnmappedSet.Count) exact binary reference(s) lack independent advisory coverage."
+if ($reported.policySatisfied -isnot [bool] -or -not $reported.policySatisfied -or
+    $advisoryReport.clean -isnot [bool] -or -not $advisoryReport.clean -or
+    $advisoryReport.releaseEligible -isnot [bool] -or -not $advisoryReport.releaseEligible) {
+    throw 'Deployment-grade package requires a clean report satisfying the pinned host inventory policy.'
 }
 
 $sbom = Get-Content -LiteralPath $sbomPath -Raw | ConvertFrom-Json -Depth 32
@@ -398,6 +403,22 @@ foreach ($reference in @($manifest.references)) {
     Assert-Equal -Label "$($reference.id) SBOM MVID" -Expected ([string] $reference.mvid) -Actual ([string] $mvidProperties[0].value)
     if ($null -ne $reference.PSObject.Properties['packageUrl']) {
         Assert-Equal -Label "$($reference.id) SBOM package URL" -Expected ([string] $reference.packageUrl) -Actual ([string] $matches[0].purl)
+    }
+    else {
+        if ($null -ne $matches[0].PSObject.Properties['purl']) {
+            throw "External reference '$($reference.id)' must not claim a package URL."
+        }
+        $external = $coverage.externalReferences | Where-Object id -eq $reference.id
+        $properties = @{
+            'talky:hostReference' = $external.serverId
+            'talky:hostUsage' = $external.mappingStatus
+            'talky:independentAdvisoryCoverage' = 'false'
+        }
+        foreach ($key in $properties.Keys) {
+            $property = @($matches[0].properties | Where-Object name -eq $key)
+            if ($property.Count -ne 1) { throw "Missing or duplicate '$key' for '$($reference.id)'." }
+            Assert-Equal -Label "$($reference.id) $key" -Expected $properties[$key] -Actual $property[0].value
+        }
     }
 }
 

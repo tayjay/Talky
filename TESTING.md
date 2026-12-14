@@ -1,293 +1,99 @@
 # Testing Talky
 
-Validation includes offline deterministic/patch tests, a contained Unity Mono member-access
-probe, and manual server verification that proves both framework paths load on a live server.
+## Build the beta candidate
 
-Run the unit tests on every change. Run the server verification before releasing, and any time
-you touch plugin registration, the EXILED shim, the Harmony bridge, or the build/deploy config.
-
----
-
-## Prerequisites
-
-### SCP:SL 15.0 public beta references
-
-`Talky/Talky.csproj` now defaults to
-`E:\Projects\AnomalyLabs\Server\scpsl-15_0_public-beta\SCPSL_Data\Managed`.
-An explicit `ScpSlManagedDir` or `SCPSL_MANAGED_DIR` still overrides that default;
-update Rider's `ScpSlManagedDir` custom global property if it names an older server.
-All game and Unity references in the plugin use this directory, except the generated
-publicized copy of `Northwood.SCPSL.dll`.
-
-The plugin uses `build/reference-manifest.scpsl-15.0.json` for beta reference hashes.
-The legacy manifest and EXILED project remain unchanged. EXILED's old
-`Assembly-CSharp-Publicized.dll` is not a game reference of the beta plugin project.
-This is a reference migration, not a claim of 15.0 runtime or EXILED compatibility.
-
-Before resolving references, MSBuild runs `build/ReferencePublicizer` when its inputs
-change. This requires a .NET 8 SDK or newer and restores Mono.Cecil 0.11.6. The tool
-writes `artifacts/references/scpsl-15.0/Northwood.SCPSL.dll`, preserving the assembly
-identity and leaving the stock server file unchanged. Generated references have
-`Private=false` and must not be deployed. The manifest verifies both the generated
-reference and its stock source, so a new beta build requires deliberately updating
-the beta pins.
-
-Talky previously consumed EXILED's prebuilt publicized reference. The local
-`E:\Projects\SCPSL\Publicizer` utility was another way to generate one. The new tool
-reuses the workflow from Anomaly's `tools/ReferencePublicizer`; it also avoids exposing
-same-named event backing fields, which would make C# event access ambiguous.
-
-To check the beta plugin separately from the legacy patch-test project:
+Use Visual Studio MSBuild with C# 12 support, the .NET Framework 4.8 targeting pack, NuGet CLI and PowerShell 7. Start in the solution directory. Set the following paths to a local SCP:SL 15.0 public beta server and its Harmony installation.
 
 ```powershell
-msbuild Talky/Talky.csproj /p:Configuration=Release /p:Platform=x64 /p:DeployPlugin=false /p:ExiledDependenciesDir="$env:APPDATA\EXILED\Plugins\dependencies"
+$server = 'E:\Projects\AnomalyLabs\Server\scpsl-15_0_public-beta'
+$env:SCPSL_MANAGED_DIR = Join-Path $server 'SCPSL_Data\Managed'
+$env:HARMONY_DIR = Join-Path $server 'AppData\SCP Secret Laboratory\LabAPI\dependencies\global'
+nuget restore Talky.sln
+msbuild Talky.sln /t:Rebuild /p:Configuration=Release /p:Platform=x64 /p:DeployPlugin=false
 ```
 
-The existing EXILED shim build is retained. Its compatibility with 15.0 and the
-legacy package/release qualification workflow are outside this reference update.
+Use the MSBuild property `ScpSlManagedDir` to override `SCPSL_MANAGED_DIR`. For Harmony, an explicit `HarmonyDir` takes precedence over `HARMONY_DIR`. Without either override, MSBuild looks for `0Harmony.dll` in the selected server's `LabAPI\dependencies\global` directory, then in `SCPSL_Data\Managed`, then in the legacy `ExiledDependenciesDir`. Rider can still use `ExiledDependenciesDir` to set the EXILED deployment destination.
 
-### Legacy release prerequisites
+- `build/reference-manifest.json` pins the game, LabAPI 2.0, ExMod.Exiled 10.0.0-beta1 and Harmony 2.4.3. Build verification checks hashes and package contents. A mismatch means you should check the input paths and versions before updating a pin.
+- The publicized `Northwood.SCPSL-Publicized.dll` comes from the EXILED package. The stock `Northwood.SCPSL.dll` is the runtime test input. Keep the publicized assembly out of server directories.
+- `Talky\bin\Release\Talky.dll` embeds `Talky.Core.dll` and `Talky.Exiled.Shim.dll.bin`. The EXILED solution configuration maps production projects to Release and copies the same bytes to `bin\EXILED`. Always build the solution. Debug is for development.
+- Release packaging and validated deployment also verify the pinned MSBuild/Roslyn versions. Use `/p:TalkyVerifyToolchain=true` to check them in an ordinary build.
 
-The build resolves game and EXILED assemblies from two directories. Supply them as MSBuild
-properties, environment variables, or (in Rider) solution-level custom global properties:
+## Offline checks
 
-| Property | Environment variable | Points at |
-|---|---|---|
-| `ScpSlManagedDir` | `SCPSL_MANAGED_DIR` | `<server>\SCPSL_Data\Managed` |
-| `ExiledDependenciesDir` | `EXILED_DEPENDENCIES_DIR` | `%AppData%\EXILED\Plugins\dependencies` |
-
-Rider stores these in `Talky.sln.DotSettings.user` under
-`Environment/Hierarchy/Build/SolBuilderDuo/CustomGlobalProperties`. That file is per-user and
-intentionally untracked, so a fresh clone must set them once.
-
-The managed directory must match the version pinned in `build/reference-manifest.json`.
-`build/verify-references.ps1` runs as part of every build and fails with a size or hash drift
-message if you point it at a different server install — that error means the wrong directory,
-not a broken manifest.
-
-Rider's background solution loading skips the build-time verifier so it can resolve references
-for indexing. Ordinary builds still verify dependency hashes and package contents, but accept
-the MSBuild/Roslyn version selected by the IDE. Use a toolchain that supports C# 12 and .NET
-Framework 4.8; an exact compiler version is only required for release packaging.
-
-`build/package-plugin.ps1` and `DeployValidatedPlugin` retain exact toolchain verification.
-To require that check during an ordinary build too, pass `/p:TalkyVerifyToolchain=true`.
-The verification script also checks the toolchain by default when invoked directly.
-
-If Rider still displays cached unresolved references after changing the build targets, reload
-`Talky.sln`. Its toolchain and the two directory properties above are configured under
-**Settings > Build, Execution, Deployment > Toolset and Build**.
-
-That exact pin is compile-input provenance only; it is not a runtime compatibility allowlist.
-Qualify each current game build by passing its `Assembly-CSharp.dll` to `Talky.PatchTests` and
-then running the live harness. Harmony admission uses method signatures, decoded instruction
-anchors, transactional apply/cleanup, and patch ownership; runtime MVID, IL digest, and file
-hash are diagnostic evidence only.
-
-Deployment targets:
-
-| | Directory |
-|---|---|
-| LabAPI | `%AppData%\SCP Secret Laboratory\LabAPI\plugins\global` |
-| EXILED | `%AppData%\EXILED\Plugins` |
-
----
-
-## Unit tests
-
-`Talky.Tests` is a hand-rolled runner, not a test framework. It builds as part of the solution
-and exits non-zero on the first failed assertion.
-
-```bash
-msbuild Talky.sln /t:Rebuild /p:Configuration=Release
-```
-
-Then run the produced executable:
-
-```
-Talky.Tests\bin\Release\Talky.Tests.exe
-```
-
-A pass prints `PASS: <n> deterministic assertions.` and exits 0. Repeat for `Debug` when
-changing debug-specific behavior. Release is the sole production compilation and embeds
-`Talky.Core.dll` and `Talky.Exiled.Shim.dll.bin` inside `Talky.dll`. The legacy EXILED solution
-lane is only a compatibility alias; do not use it as a separate production build.
-
-The canonical guarantee applies to `Talky.sln` and the package scripts. A direct production-
-project build such as `msbuild Talky\Talky.csproj /p:Configuration=EXILED` is a legacy,
-unsupported path and its output must not be treated as a release artifact.
-
-Some tests are order-coupled to enum layout. `PerformanceMetric` /
-`PerformanceMetricCatalog.Definitions` and the three positional arrays in
-`Talky.Tests/Program.cs` (`TestMetricCatalogAndSummary`) must be edited together; the test is
-the guard that tells you when they drift apart.
-
-### Direct game-member access
-
-`Talky.AudioTests` exercises the native decoder with the server's existing x64 `libopus-0.dll`.
-Copy that library beside `Talky.AudioTests/bin/Release/Talky.AudioTests.exe`, then run the
-executable on .NET Framework or amd64 Mono. It covers packet duration through 120 ms,
-aggregate frames, compressed inputs above 512 bytes, stereo input, malformed and zero-frame
-packets followed by valid speech, error messages, independent streams, and disposal.
-The native library is a local test input and is not included in plugin output.
-
-`Talky.PatchTests` also requires that library on the native DLL search path. It exercises
-real tracker decoding after malformed packets, native-initialization backoff and recovery,
-one diagnostic per failure incident, and cancelled voice-event admission. PCM fixtures verify
-that calibration observes exact 4800-sample windows independently of packet boundaries,
-including six windows from five 120 ms packets, while preserving the continuity-gap reset.
-They also verify that a long batch's audible prefix survives a silent tail and that authored
-feed ownership callbacks cannot commit a consumed clock without presenting the accepted PCM.
+Run each executable in a fresh process. A failed assertion returns a nonzero exit code. The native audio tests need the server's x64 `libopus-0.dll` on the process search path.
 
 ```powershell
-$env:PATH = (Resolve-Path Talky.AudioTests/bin/Release).Path + ';' + $env:PATH
-& Talky.AudioTests/bin/Release/Talky.AudioTests.exe
-& Talky.PatchTests/bin/Release/Talky.PatchTests.exe (Get-Location).Path $env:SCPSL_MANAGED_DIR $env:EXILED_DEPENDENCIES_DIR
+$managed = $env:SCPSL_MANAGED_DIR
+$harmony = $env:HARMONY_DIR
+$env:PATH = (Join-Path $server 'SCPSL_Data\Plugins\x86_64') + ';' + $env:PATH
+& .\Talky.Tests\bin\Release\Talky.Tests.exe
+& .\Talky.AudioTests\bin\Release\Talky.AudioTests.exe
+& .\Talky.PatchTests\bin\Release\Talky.PatchTests.exe $PWD.Path $managed $harmony "$managed\Northwood.SCPSL.dll"
+pwsh -NoProfile -File .\build\test-artifact.ps1 -Configuration Release -ScpSlManagedDir $managed -HarmonyDir $harmony
+& .\build\test-direct-member-il.ps1 -OutputSubdirectory Release
+& .\build\test-no-reflective-access.ps1 -Configuration Release
 ```
 
-Voice batches longer than the 100 ms smoothing window retain the highest rolling-window
-energy reached within that batch for its presentation update, rather than only its silent
-tail. This is a signal envelope, not an audio playback queue; live client timing and
-animation still require the server verification below.
+The deterministic runner covers settings, motion, performance budgets and compatibility decisions. The audio suite exercises the game codec through 120 ms, stereo, malformed data, large packets and independent streams. The patch runner covers tracker lifetimes, cancelled events, calibration boundaries, silent tails, exact selector placement, safe fallback and owner-scoped cleanup. Every run checks the required CedMod prefix against a built-in test fixture. To exercise a matching CedMod build, append its DLL path as the fifth argument. Check the output for any desktop CLR limitation requiring a Unity run.
 
-Production projects compile with `AllowUnsafeBlocks=true` (`/unsafe`) against the pinned
-publicized game reference. Overlay accesses use direct game members. Voice analysis uses an
-owned native decoder with a 5760-sample output buffer. Metadata
-binding is retained for optional
-assemblies and Harmony/CedMod integration, but production assemblies must not import reflective
-member reads, writes, or invocation. Test fixtures use metadata to inspect and isolate runtime
-behavior.
+For the 15.0 beta, use the [LabAPI](https://github.com/CedModV2/CedMod/releases/tag/3.4.35-639327079009144384) and [EXILED](https://github.com/CedModV2/CedMod/releases/tag/3.4.35-639328033369921418) builds of CedMod 3.4.35. Both assets use the name `CedModV3.dll`. Store them separately and check their SHA-256 values against the release metadata before loading them.
+
+For the contained Unity Mono probes, select the compiler from the MSBuild installation used above.
 
 ```powershell
-pwsh -File build/test-no-reflective-access.ps1 -Configuration Release
-pwsh -File build/test-direct-member-il.ps1 -Configuration Release
-pwsh -File build/test-mono-access.ps1 -MonoRuntimePath <server>\MonoBleedingEdge\EmbedRuntime\mono-2.0-bdwgc.dll -ScpSlManagedDir <server>\SCPSL_Data\Managed -ExiledDependenciesDir <dependencies> -CscPath <Roslyn>\csc.exe
-pwsh -File build/test-mono-harmony-load.ps1 -MonoRuntimePath <server>\MonoBleedingEdge\EmbedRuntime\mono-2.0-bdwgc.dll -ScpSlManagedDir <server>\SCPSL_Data\Managed -ExiledDependenciesDir <dependencies> -CscPath <Roslyn>\csc.exe
+$probe = @{
+    MonoRuntimePath = Join-Path $server 'MonoBleedingEdge\EmbedRuntime\mono-2.0-bdwgc.dll'
+    ScpSlManagedDir = $managed
+    HarmonyDir = $harmony
+    CscPath = Join-Path (Split-Path (Get-Command MSBuild.exe).Source) 'Roslyn\csc.exe'
+}
+& .\build\test-mono-access.ps1 @probe -OutputSubdirectory Release
+& .\build\test-mono-harmony-load.ps1 @probe -ArtifactPath "$PWD\Talky\bin\Release\Talky.dll"
 ```
 
-The raw-PE check verifies shipped decoder ownership, capacity, lifecycle calls, and
-grab-animation member accesses without
-asking the desktop CLR to load Unity interface implementations. The Mono access probe uses
-the [Mono embedding API](https://www.mono-project.com/docs/advanced/embedding/) in a separate
-process to qualify direct access to stock game members with the production compiler flags. It does not
-start the game loop or enable the plugin, and it does not replace live voice/animation testing.
-The late-Harmony probe starts with Harmony unavailable, runs the ownership and cleanup checks
-used during construction, byte-loads the real dependency, then verifies binding, patch apply,
-ownership, and cleanup in that same Unity Mono process. It does not construct the plugin or
-initialize the server's filesystem configuration.
+These probes run separately from the server. They exercise direct game-member access and typed Harmony binding, application and cleanup on the stock method. They do not enable the plugin or start a game loop.
 
----
+## Live server checks
 
-## Server verification
+Use an isolated server with its own config, plugin directories, ports and logs. Keep a copy of the original files and hashes. Install **one** copy of `Talky.dll` and make Harmony 2.4.3 available as a dependency before Talky loads. Move old Talky assemblies outside the loader directories, even if renamed or disabled.
 
-Both production lanes use the same **`Talky.dll`** bytes. Release is built once and copied to
-the EXILED output directory; only the deployment destination differs.
+Before the first EXILED startup, set `exiled_directory_path` in `LabAPI\configs\<port>\Exiled Loader\config.yml` to the absolute path of the clone's `AppData\EXILED` folder. Set `enable_auto_updates: false` in that file. EXILED can otherwise load plugins from the Windows roaming profile and update them even with `gamedir_for_configs: true`. Check the `Exiled root path set to` line against the clone before counting any results.
 
-> **Deploy one at a time.** Shared lifecycle ownership refuses a second active instance while
-> allowing EXILED to reload disabled assembly copies. Leaving copies in both framework plugin
-> directories is unsupported.
+1. Start with LabAPI only in `LabAPI\plugins\global`. Expect `[Talky] Was enabled.` and `mode=StockHarmony`. Stop the test server before changing plugins.
+2. Install the exact same DLL under `EXILED\Plugins` with EXILED 10. Check for `Loaded plugin Talky@1.0.0` followed by `Talky v1.0.0 by TayTay has been enabled!` from EXILED. If the second line is missing, check `is_enabled` in the port config. With EXILED 10's `config_type: Separated`, edit `EXILED\Configs\Plugins\talky\<port>.yml` and `EXILED\Configs\Plugins\cm\<port>.yml`. The combined `<port>-config.yml` applies to `config_type: Default`.
+3. Test fresh and upgraded configurations with both loaders. A previous `prefer_harmony_look_sync: false` should log one correction. The old key should disappear on save. The plugin should still use Harmony.
+4. With EXILED loaded, try both Talky locations against both CedMod locations. Use one copy of each plugin per run. Verify `StockHarmony` when fake sync is off and `CedModFakeSync` when it is on. An incompatible helper or missing required prefix should disable head movement, leave no Talky patch on that path and preserve voice-driven faces. Confirm unrelated Harmony patches survive a disable and reload. Check that only one transpiler owned by `ca.taytay.talky.cedmod-sync` is active on the selected `GetNewSyncData` method. A CedMod `WriteAll` prefix can remain installed even when fake sync is off.
+5. For FacilityMind's `talky-functional` scenario, enable `debug` only in the test profile. Use `performance.mode: Fixed`, `fixed_tier: Full`, `evaluation_window_seconds: 1` and `summary_log_interval_seconds: 0`. Use a nearby speaker and observer on walkable ground. Verify voice packets, samples, emotion writes, glances and serialized look changes, then repeat after role changes. Expect zero decode, selector, update and cleanup failures.
+6. Run `voice-proximity-load` with 10, 20 and 30 fake players, 1, 2, 4 and 8 speakers and a silent control per population. Record server frame rate, playback lateness, delivered packets and failures separately. Compare builds with identical FacilityMind settings. Restore normal config and verify the default automatic governor with debug off.
+7. With real clients, check visible head and mouth movement, manual aim, spectator behavior, role changes and audible proximity speech. Server counters alone cannot establish what a client sees or hears.
 
-Current Talky also refuses construction and enable when a legacy `Talky.LabAPI`,
-`Talky.LabAPI.Debug`, or `Talky.EXILED` assembly is loaded or present in the configured plugin
-directories. This checks assembly identity, so renaming an old DLL does not bypass the guard.
-Disabled legacy DLLs must also be removed. Renaming the current universal DLL to an old
-filename does not make it legacy.
+### Speech and disguises
 
-With the default `prefer_harmony_look_sync: true`, a compatible Harmony runtime selects
-`StockHarmony`. If Harmony is absent, no Talky patch ownership remains, and CedMod uses stock
-sync or is absent, Talky selects the `StockSync` event path. An incompatible Harmony runtime,
-unresolved patch ownership, or CedMod fake sync still requires safe patch admission; those
-conditions must not silently select stock events.
+- With the default idle face, play the same quiet, loud and silent samples as Class-D, Scientist, Facility Guard and Tutorial. Expect Happy, Scared and Neutral. A quiet-to-loud or loud-to-quiet change must persist for 75 ms and applies on the next speech tick. A shorter excursion cancels when the original level returns. Check that head movement responds immediately.
+- Repeat as all four MTF ranks and all four Chaos roles. Verify that voice packets still arrive and Talky sends no emotion changes. Exclude the game's own Neutral resets on role assignment.
+- Keep one SCP-953 hub alive while switching between Class-D, Scientist, Guard and the available military disguises. Wait for each transformation to finish before starting proximity audio. Confirm the active character model belongs to the original hub. Check that returning from a covered face restores the current expression during speech, silence or a reaction. The 15.0 beta has no Tutorial disguise.
 
-Harmony discovery must also recover in the same process: query and clean up while Harmony is
-absent, load its DLL, then apply and remove Talky's patch. A fresh process with Harmony already
-loaded does not cover the LabAPI-before-EXILED dependency-loading sequence.
+## Release checks
 
-Success marker, identical in both cases:
+Use `build/package-plugin.ps1` from a clean checkout. Keep the signature, origin, advisory coverage, reproducibility and artifact checks enabled. Review the package validation results and compare the candidate DLL hash with the exact DLL tested under both loaders before distribution. No game binaries, test harnesses, configuration files or extra Harmony copies belong in the plugin package.
 
-```
-[INFO] [Talky] Was enabled.
+Run these commands in PowerShell 7 with the paths above. Both configurations stage a single deployable `Talky.dll` with checksums, provenance, the SBOM and the advisory report.
+
+```powershell
+$msbuild = (Get-Command MSBuild.exe).Source
+$package = @{
+    ScpSlManagedDir = $env:SCPSL_MANAGED_DIR
+    HarmonyDir = $env:HARMONY_DIR
+    MSBuildPath = $msbuild
+    CscPath = Join-Path (Split-Path $msbuild) 'Roslyn\csc.exe'
+}
+& .\build\package-plugin.ps1 -Configuration Release @package
+& .\build\package-plugin.ps1 -Configuration EXILED @package
 ```
 
-### 1. Build Release and deploy to LabAPI
+The 15.0 plugin policy requires a signed origin and a NuGet advisory query for every non-host reference. The 12 direct references map to four packages. The other 16 files are listed in [the pinned host inventory](build/host-inventory.scpsl-15.0.json). They include 13 game binaries, two byte-identical copies and the compile-only publicized game DLL. Packaging checks their hashes, matches game identities and validates the EXILED archive entries. These files have **no independent NuGet advisory coverage**. The report records this as `componentCoverage.complete = false` even when the plugin policy passes.
 
-```bash
-msbuild Talky.sln /t:Rebuild /p:Configuration=Release /p:DeployPlugin=true /p:DeployDirectory=<labapi-plugins-dir>
-```
+Use `-RequireIndependentCoverage` with `scan-advisories.ps1`, `package-plugin.ps1` or `validate-package.ps1` to require a direct package identity for every file. The current host inventory fails that stricter check. Unknown or changed inputs require review under either policy. For a server update, compare new binaries against the original server and signed archive, update the individual pins, then record the LF-encoded inventory file's SHA-256 in the reference manifest. Keep the host binaries outside the package.
 
-Confirm the build log contains `Deployed Talky.dll to <labapi-plugins-dir>`.
-
-### 2. Run the server and confirm it enables
-
-```bash
-LocalAdmin.exe 7777
-```
-
-Expected, in order:
-
-```
-[LabApi] [LOADER] Successfully loaded Talky
-[Talky] Was enabled.
-[LabApi] [LOADER] Successfully enabled 'Talky', Version: 1.0.0.0, Author: 'TayTay'
-```
-
-There must be **no** `Loaded plugin Talky@...` line here. A Talky in the LabAPI folder should
-not register itself into EXILED even when EXILED is present — that is deliberate. EXILED
-initializes after LabAPI has already enabled Talky, so `ExiledRegistration.EnsureRegistered`
-returns early on `LoaderPlugin.Instance == null`.
-
-### 3. Shut down and remove the LabAPI copy
-
-Stop the server, then delete `Talky.dll` from the LabAPI plugins directory. The next step must
-not run with two copies deployed.
-
-### 4. Build Release and deploy the same embedded-shim artifact to EXILED
-
-```bash
-msbuild Talky.sln /t:Rebuild /p:Configuration=Release /p:DeployPlugin=true /p:DeployDirectory=<exiled-plugins-dir>
-```
-
-The explicit destination selects EXILED deployment. Confirm `Deployed Talky.dll to
-<exiled-plugins-dir>`. The build and embedded payload are identical to LabAPI deployment.
-
-### 5. Run the server and confirm EXILED enables it natively
-
-```bash
-LocalAdmin.exe 7777
-```
-
-Expected:
-
-```
-[Talky] Loaded plugin Talky@1.0.0.0
-[Talky] Was enabled.
-[Exiled.API] Talky v1.0.0 by TayTay has been enabled!
-```
-
-The third line is the one that matters — it proves EXILED ran the shim's `OnEnabled` through
-its own enable pass, rather than Talky merely being present.
-
-### 6. Shut down and remove the EXILED copy
-
-Stop the server and delete `Talky.dll` from the EXILED plugins directory, so the next run
-starts from a known-clean state.
-
----
-
-## Reading the log
-
-**`Skipping loading duplicate LabAPI plugin Talky`, twice — benign.** EXILED loads LabAPI
-plugins once for the global context and again for the port-level context, and the global pass
-is repeated during the second. Two of these lines are normal and do not indicate a conflict.
-
-**Loads but never enables.** If `Loaded plugin Talky@...` appears without
-`Talky v1.0.0 by TayTay has been enabled!`, check `is_enabled` for Talky in the EXILED plugin
-config (`%AppData%\EXILED\Configs\<port>-config.yml`). EXILED loads a disabled plugin and then
-skips enabling it, with no error.
-
-**No Talky lines at all under EXILED.** The assembly was not found or not loaded — check that
-`Talky.dll` is in the EXILED plugins directory and that no stale `Talky.EXILED.dll` remains
-from a build predating the artifact rename.
-
-**Everything after `Successfully loaded Talky` is missing.** The constructor threw. The most
-likely cause is a second Talky assembly still deployed in the other framework's directory.
+Run `build\test-package-policy.ps1 -Configuration Release -PackageDirectory <staged-directory>` to exercise validation using disposable copies. `-AllowDirty` and `-AllowDirtyProvenance` are local test options. The deployment target requires clean Git provenance.

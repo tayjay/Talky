@@ -44,10 +44,13 @@
     <ItemGroup>
         <Reference Include="System"/>
         <Reference Include="System.Core"/>
+        <Reference Include="YamlDotNet">
+            <HintPath>$(TalkyExiledReferenceDir)\YamlDotNet.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
     </ItemGroup>
     <ItemGroup>
         <Compile Include="Compatibility\CedModCompatibilityPolicy.cs" />
-        <Compile Include="Compatibility\CedModRewritePolicy.cs" />
         <Compile Include="Compatibility\LookSyncSelectionPolicy.cs" />
         <Compile Include="Performance\AdaptivePerformanceGovernor.cs" />
         <Compile Include="Performance\EffectivePerformancePolicy.cs" />
@@ -55,13 +58,10 @@
         <Compile Include="Performance\PerformanceMetrics.cs" />
         <Compile Include="Performance\PerformanceProfiler.cs" />
         <Compile Include="Performance\PerformanceSummaryAccumulator.cs" />
-        <Compile Include="Performance\PerformanceTransitionReportFormatter.cs" />
-        <Compile Include="Performance\PerformanceTransitionTracker.cs" />
         <Compile Include="Performance\RollingVoiceEnergy.cs" />
         <Compile Include="Settings\Config.cs" />
         <Compile Include="Settings\TranslationsConfig.cs" />
         <Compile Include="TalkyBridge.cs" />
-        <Compile Include="Voice\AuthoredPcmStreamState.cs" />
         <Compile Include="Voice\RollingSpeechPercentiles.cs" />
         <Compile Include="Voice\VoicePresentationState.cs" />
     </ItemGroup>

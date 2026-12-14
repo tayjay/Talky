@@ -6,6 +6,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string] $OutputPath,
 
+    [switch] $RequireIndependentCoverage,
+
     [switch] $AuditOnly
 )
 
@@ -66,6 +68,7 @@ if (-not (Test-Path -LiteralPath $outputDirectory -PathType Container)) {
 }
 
 $manifest = Get-Content -LiteralPath $manifestFullPath -Raw | ConvertFrom-Json -Depth 64
+$coverage = & (Join-Path $PSScriptRoot 'get-reference-coverage.ps1') -ManifestPath $manifestFullPath -Manifest $manifest
 $maximumReportAgeHours = [int] $manifest.advisoryPolicy.maxReportAgeHours
 if ($maximumReportAgeHours -le 0) {
     throw 'Manifest advisory max-report-age policy must be positive.'
@@ -213,43 +216,18 @@ foreach ($entry in @($advisoriesById.GetEnumerator() | Sort-Object Key)) {
         })
 }
 
-$unmappedReferences = [System.Collections.Generic.List[object]]::new()
-foreach ($reference in @($manifest.references)) {
-    if ($null -ne $reference.PSObject.Properties['packageUrl']) {
-        continue
-    }
-
-    $containedInPurl = $null
-    if ([string] $reference.source -eq 'repository') {
-        $referencePath = ([string] $reference.path).Replace('\', '/')
-        foreach ($package in @($manifest.packages)) {
-            $packagePath = ([string] $package.path).Replace('\', '/').TrimEnd('/') + '/'
-            if ($referencePath.StartsWith($packagePath, [System.StringComparison]::OrdinalIgnoreCase)) {
-                $containedInPurl = [string] $package.packageUrl
-                break
-            }
-        }
-    }
-
-    $unmappedReferences.Add([ordered]@{
-            id = [string] $reference.id
-            assemblyName = [string] $reference.assemblyName
-            assemblyVersion = [string] $reference.assemblyVersion
-            source = [string] $reference.source
-            sha256 = [string] $reference.sha256
-            mappingStatus = if ($null -eq $containedInPurl) { 'unresolved-no-public-ecosystem-mapping' } else { 'unresolved-no-direct-component-purl' }
-            containedInPurl = $containedInPurl
-        })
-}
-
 $advisoryFindingsClean = $findingRecords.Count -eq 0
-$componentCoverageComplete = $unmappedReferences.Count -eq 0
-$clean = $advisoryFindingsClean -and $componentCoverageComplete
+$blockers = @($coverage.unresolvedIds)
+if ($RequireIndependentCoverage) {
+    $blockers += @($coverage.externalReferences | ForEach-Object { $_.id })
+}
+$clean = $advisoryFindingsClean -and $blockers.Count -eq 0
 $report = [ordered]@{
-    schemaVersion = 2
+    schemaVersion = 3
     performed = $true
     clean = $clean
-    releaseEligible = $clean
+    releaseEligible = $clean -and -not $AuditOnly
+    auditOnly = [bool] $AuditOnly
     scanner = [ordered]@{
         name = 'GitHub Global Security Advisories'
         endpoint = 'https://api.github.com/advisories'
@@ -264,24 +242,30 @@ $report = [ordered]@{
         advisoryType = 'reviewed'
         severities = $severities
         includeWithdrawn = $false
-        requireIndependentCoverageForEveryReference = $true
+        requireIndependentCoverageForEveryReference = [bool] $RequireIndependentCoverage
+        requireIndependentCoverageForNonHostReferences = $true
+        hostInventorySha256 = $coverage.inventorySha256
+        runtimeVersion = $manifest.runtimeVersion
         maxReportAgeHours = $maximumReportAgeHours
         failureMode = 'fail-closed-on-network-api-active-finding-or-unresolved-component'
     }
     advisoryFindingsClean = $advisoryFindingsClean
     componentCoverage = [ordered]@{
-        complete = $componentCoverageComplete
+        complete = $coverage.independentCoverageComplete
+        policySatisfied = $blockers.Count -eq 0
+        externalReferenceCount = $coverage.externalReferences.Count
         manifestReferenceCount = @($manifest.references).Count
         directPurlReferenceCount = @($manifest.references | Where-Object { $null -ne $_.PSObject.Properties['packageUrl'] }).Count
         originEvidenceReferenceCount = @($manifest.references | Where-Object { $null -ne $_.PSObject.Properties['originEvidence'] }).Count
-        unresolvedReferenceCount = $unmappedReferences.Count
+        unresolvedReferenceCount = $coverage.unresolvedIds.Count
         queriedUniquePurlCount = $packages.Count
     }
     queriedPackages = @($packages | ForEach-Object {
             [ordered]@{ purl = $_.Purl; name = $_.Name; version = $_.Version }
         })
     activeHighCriticalAdvisories = @($findingRecords)
-    exactHashReferencesWithoutDirectPurl = @($unmappedReferences)
+    externalReferencesWithoutDirectPurl = $coverage.externalReferences
+    unresolvedReferenceIds = $coverage.unresolvedIds
 }
 Write-JsonFile -Path $outputFullPath -Value $report
 
@@ -296,9 +280,8 @@ if (-not $advisoryFindingsClean) {
     }
 }
 
-if (-not $componentCoverageComplete) {
-    $blockerIds = @($unmappedReferences | ForEach-Object { $_.id }) -join ', '
-    $message = "Advisory coverage gate FAILED: $($unmappedReferences.Count) exact binary reference(s) lack an independent component purl: $blockerIds. Report preserved at '$outputFullPath'."
+if ($blockers.Count -gt 0) {
+    $message = "Advisory coverage gate FAILED: $($blockers.Count) unapproved reference(s) lack an independent component purl: $($blockers -join ', '). Report preserved at '$outputFullPath'."
     if ($AuditOnly) {
         Write-Warning "AUDIT ONLY: $message"
     }
@@ -307,9 +290,12 @@ if (-not $componentCoverageComplete) {
     }
 }
 
-if ($clean) {
-    Write-Host "Advisory scan PASS: $($packages.Count) unique NuGet purl(s), no active high/critical reviewed advisories, and independent coverage for all $(@($manifest.references).Count) exact binary reference(s)."
+if ($coverage.externalReferences.Count -gt 0) {
+    Write-Warning "$($coverage.externalReferences.Count) pinned external host references have no independent NuGet advisory coverage. See '$outputFullPath'."
+}
+if ($report.releaseEligible) {
+    Write-Host "Plugin advisory policy PASS: $($packages.Count) unique NuGet packages, $($report.componentCoverage.directPurlReferenceCount) direct references, no active high/critical reviewed findings."
 }
 elseif ($AuditOnly) {
-    Write-Host "Advisory audit complete but NOT release-eligible: findingsClean=$advisoryFindingsClean; componentCoverageComplete=$componentCoverageComplete."
+    Write-Host 'Audit-only reports are not release eligible.'
 }

@@ -15,7 +15,6 @@ internal static class Program
     {
         try
         {
-            _assertions += AuthoredPcmStreamTests.Run();
             TestRollingVoiceEnergy();
             _assertions += RollingSpeechPercentilesTests.Run();
             _assertions += CedModCompatibilityTests.Run();
@@ -30,7 +29,6 @@ internal static class Program
             TestGovernorFullRecoverySequence();
             TestProfiler();
             TestMetricCatalogAndSummary();
-            TestPerformanceTransitionTracker();
 
             Console.WriteLine("PASS: " + _assertions + " deterministic assertions.");
             return 0;
@@ -403,11 +401,15 @@ internal static class Program
             60,
             PerformanceConfigValidator.Validate(
                 new PerformanceConfig { RecoveryProbeSeconds = 61 }).Config.RecoveryProbeSeconds,
-            "Recovery probe stays within retained impact history");
+            "Recovery probe respects its configured time limit");
 
         Config root = new Config();
         True(!TalkyConfigValidator.ValidateAndApply(root).WasCorrected, "Default root config requires no corrections");
-        True(root.PreferHarmonyLookSync, "Harmony look sync is preferred by default");
+        Config migrated = new Config { PreferHarmonyLookSync = false };
+        True(TalkyConfigValidator.ValidateAndApply(migrated).CorrectionSummary.Contains("prefer_harmony_look_sync"),
+            "Legacy opt-out reports the change to Harmony");
+        True(!TalkyConfigValidator.ValidateAndApply(migrated).WasCorrected,
+            "Legacy migration warning runs once per loaded configuration");
 
         Config invalidRoot = new Config
         {
@@ -1051,14 +1053,10 @@ internal static class Program
 
     private static void TestProfiler()
     {
-        PerformanceProfiler profiler = new PerformanceProfiler(2, 60, 1000L, 0L);
-        Equal(30, profiler.HistoryCapacity, "Profiler retains 60 seconds of completed windows");
+        PerformanceProfiler profiler = new PerformanceProfiler(2, 1000L, 0L);
         profiler.RecordDurationTicks(PerformanceMetric.VoicePacket, 10L);
         profiler.RecordDurationTicks(PerformanceMetric.VoicePacket, 20L);
-        profiler.RecordDurationTicks(PerformanceMetric.OpusDecode, 100L);
-        profiler.RecordDurationTicks(PerformanceMetric.Governor, 100L);
-        profiler.RecordDurationTicks(PerformanceMetric.ProfilerOverhead, 100L);
-        profiler.RecordDurationTicks(PerformanceMetric.CedModPostfix, 5L);
+        profiler.RecordDurationTicks(PerformanceMetric.LookSync, 5L);
         profiler.Increment(PerformanceCounter.VoicePackets, 2L);
         profiler.Increment(PerformanceCounter.DecodedSamples, 960L);
         profiler.RecordFrameMilliseconds(10d);
@@ -1069,67 +1067,57 @@ internal static class Program
         Equal(2L, window.GetMetric(PerformanceMetric.VoicePacket).CallCount, "Profiler metric calls");
         Equal(2L, window.GetMetric(PerformanceMetric.VoicePacket).SampleCount, "Profiler metric samples");
         Near(30d, window.GetMetric(PerformanceMetric.VoicePacket).EstimatedTotalMilliseconds, 1e-9d, "Profiler total");
-        Near(35d, window.TotalTalkyMilliseconds, 1e-9d, "Nested and controller costs excluded");
+        Near(35d, window.TotalTalkyMilliseconds, 1e-9d, "Packet and sync budgets are counted once");
         Near(17.5d, window.TalkyMillisecondsPerFrame, 1e-9d, "Talky milliseconds per frame");
-        True(
-            PerformanceWindow.CountsTowardTalkyBudget(PerformanceMetric.CedModPostfix),
-            "CedMod postfix contributes to Talky budget");
         Near(20d, window.FrameAverageMilliseconds, 1e-9d, "Frame average");
         Equal(2L, window.GetCounter(PerformanceCounter.VoicePackets), "Profiler counter");
         Equal(960L, window.GetCounter(PerformanceCounter.DecodedSamples), "Profiler decoded samples");
         True(window.FrameP95Milliseconds >= 30d, "Frame p95 histogram upper bound");
-        True(window.GetMetric(PerformanceMetric.VoicePacket).P95Milliseconds >= 20d, "Metric p95 histogram upper bound");
         True(ReferenceEquals(window, profiler.LatestCompleted), "Latest completed window");
-        True(ReferenceEquals(window, profiler.GetCompletedWindow(0)), "History newest window");
+        profiler.Increment(PerformanceCounter.VoicePackets, 4);
+        Equal(2L, window.GetCounter(PerformanceCounter.VoicePackets), "New samples leave the last window intact");
+        True(profiler.TryCloseWindow(4000L, out PerformanceWindow next), "Second window closes");
+        True(!ReferenceEquals(next, window), "Windows alternate buffers");
+        True(profiler.TryCloseWindow(6000L, out PerformanceWindow reused), "Third window closes");
+        True(ReferenceEquals(reused, window), "Window storage is reused");
+        Equal(0L, reused.GetCounter(PerformanceCounter.VoicePackets), "Reused counters are cleared");
+        Equal(0L, reused.FrameCount, "Reused frame histogram has no samples");
+        Near(0d, reused.TotalTalkyMilliseconds, 1e-9d, "Reused timings are cleared");
 
         profiler.Reset(5000L);
         True(profiler.LatestCompleted == null, "Profiler reset clears completed window");
         True(!profiler.TryCloseWindow(6999L, out _), "Profiler reset starts new duration");
 
-        PerformanceProfiler sampled = new PerformanceProfiler(2, 60, 1000L, 0L);
+        PerformanceProfiler sampled = new PerformanceProfiler(2, 1000L, 0L);
         for (int i = 0; i < 128; i++)
         {
-            long started = sampled.BeginSample(PerformanceMetric.DirectRoleSync, 64);
-            sampled.EndSample(PerformanceMetric.DirectRoleSync, started);
+            long started = sampled.BeginSample(PerformanceMetric.LookSync, 64);
+            sampled.EndSample(PerformanceMetric.LookSync, started);
         }
         True(sampled.TryCloseWindow(2000L, out PerformanceWindow sampledWindow), "Sampled window closes");
-        Equal(128L, sampledWindow.GetMetric(PerformanceMetric.DirectRoleSync).CallCount, "Sampling counts every call");
-        Equal(2L, sampledWindow.GetMetric(PerformanceMetric.DirectRoleSync).SampleCount, "Sampling times one in 64");
-
-        PerformanceProfiler cedModSamples = new PerformanceProfiler(2, 60, 1000L, 0L);
-        for (int i = 0; i < 128; i++)
-        {
-            long prefixStarted = cedModSamples.BeginSample(PerformanceMetric.CedModRoleSync, 64);
-            cedModSamples.EndSample(PerformanceMetric.CedModRoleSync, prefixStarted);
-            long postfixStarted = cedModSamples.BeginSample(PerformanceMetric.CedModPostfix, 64);
-            cedModSamples.EndSample(PerformanceMetric.CedModPostfix, postfixStarted);
-        }
-        True(cedModSamples.TryCloseWindow(2000L, out PerformanceWindow cedModWindow), "CedMod sample window closes");
-        Equal(128L, cedModWindow.GetMetric(PerformanceMetric.CedModRoleSync).CallCount, "CedMod prefix counts every call");
-        Equal(2L, cedModWindow.GetMetric(PerformanceMetric.CedModRoleSync).SampleCount, "CedMod prefix owns 1/64 stream");
-        Equal(128L, cedModWindow.GetMetric(PerformanceMetric.CedModPostfix).CallCount, "CedMod postfix counts every call");
-        Equal(2L, cedModWindow.GetMetric(PerformanceMetric.CedModPostfix).SampleCount, "CedMod postfix owns independent 1/64 stream");
+        Equal(128L, sampledWindow.GetMetric(PerformanceMetric.LookSync).CallCount, "Sampling counts every call");
+        Equal(2L, sampledWindow.GetMetric(PerformanceMetric.LookSync).SampleCount, "Sampling times one in 64");
 
         sampled.Reset();
         long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 10000; i++)
         {
-            long started = sampled.BeginSample(PerformanceMetric.DirectRoleSync, 64);
-            sampled.EndSample(PerformanceMetric.DirectRoleSync, started);
-            sampled.Increment(PerformanceCounter.SyncEntries);
+            long started = sampled.BeginSample(PerformanceMetric.LookSync, 64);
+            sampled.EndSample(PerformanceMetric.LookSync, started);
+            sampled.Increment(PerformanceCounter.LookSelectorCalls);
         }
         long allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
         Equal(0L, allocated, "Profiler steady-state allocation");
 
-        PerformanceProfiler aggregateSource = new PerformanceProfiler(2, 60, 1000L, 0L);
+        PerformanceProfiler aggregateSource = new PerformanceProfiler(2, 1000L, 0L);
         for (int i = 0; i < 100; i++)
             aggregateSource.RecordFrameMilliseconds(10d);
         True(aggregateSource.TryCloseWindow(2000L, out PerformanceWindow denseWindow), "Dense frame window closes");
         aggregateSource.RecordFrameMilliseconds(100d);
-        True(aggregateSource.TryCloseWindow(4000L, out PerformanceWindow sparseWindow), "Sparse frame window closes");
-
         FrameHistogramAccumulator aggregate = new FrameHistogramAccumulator();
         aggregate.Add(denseWindow);
+        double denseP95 = denseWindow.FrameP95Milliseconds;
+        True(aggregateSource.TryCloseWindow(4000L, out PerformanceWindow sparseWindow), "Sparse frame window closes");
         aggregate.Add(sparseWindow);
         Equal(101L, aggregate.FrameCount, "Summary histogram weights every raw frame");
         Near((100d * 10d + 100d) / 101d, aggregate.AverageMilliseconds, 1e-9d, "Summary frame average");
@@ -1139,10 +1127,10 @@ internal static class Program
         Near(100d, aggregate.MaxMilliseconds, 1e-9d, "Summary frame maximum");
         True(
             Math.Abs(aggregate.P95Milliseconds -
-                     (denseWindow.FrameP95Milliseconds + sparseWindow.FrameP95Milliseconds) / 2d) > 1d,
+                     (denseP95 + sparseWindow.FrameP95Milliseconds) / 2d) > 1d,
             "Merged p95 is not an invalid average of window percentiles");
 
-        PerformanceProfiler tailSource = new PerformanceProfiler(2, 60, 1000L, 0L);
+        PerformanceProfiler tailSource = new PerformanceProfiler(2, 1000L, 0L);
         for (int i = 0; i < 95; i++)
             tailSource.RecordFrameMilliseconds(129d);
         for (int i = 0; i < 5; i++)
@@ -1162,7 +1150,7 @@ internal static class Program
         for (int i = 0; i < 1000; i++)
         {
             aggregate.Reset();
-            aggregate.Add(denseWindow);
+            aggregate.Add(tailWindow);
             aggregate.Add(sparseWindow);
         }
         allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
@@ -1172,484 +1160,56 @@ internal static class Program
 
     private static void TestMetricCatalogAndSummary()
     {
-        Equal(23, (int)PerformanceCounter.GlanceSelections, "Existing performance counter value");
-        Equal(24, (int)PerformanceCounter.LookSelectorCalls, "Selector calls counter value");
-        Equal(25, (int)PerformanceCounter.LookSelectorPassThroughs, "Selector pass-through counter value");
-        Equal(26, (int)PerformanceCounter.LookSelectorRewrites, "Selector rewrite counter value");
-        Equal(27, (int)PerformanceCounter.LookSelectorScratchAllocations, "Selector allocation counter value");
-        Equal(28, (int)PerformanceCounter.LookSelectorFailures, "Selector failure counter value");
-        Equal(29, (int)PerformanceCounter.ManualLookDetections, "Manual look detections counter value");
-        Equal(30, (int)PerformanceCounter.ManualLookSuppressedTicks, "Manual look suppression counter value");
-        Equal(31, (int)PerformanceCounter.ZeroCorrectionRewrites, "Zero correction rewrites counter value");
-        Equal(32, (int)PerformanceCounter.Count, "Performance counter sentinel value");
-
-        bool[] budgeted =
+        PerformanceProfiler profiler = new PerformanceProfiler(2, 1000L, 0L);
+        for (int i = 0; i < (int)PerformanceMetric.Count; i++)
         {
-            true, false, false, true, true, false,
-            true, true, true, true, false, false,
-            true,
-        };
-        int[] sampleEvery =
-        {
-            8, 8, 8, 1, 1, 1,
-            64, 64, 64, 1, 1, 1,
-            64,
-        };
-        PerformanceSubsystem[] subsystem =
-        {
-            PerformanceSubsystem.Voice,      // VoicePacket
-            PerformanceSubsystem.None,       // OpusDecode
-            PerformanceSubsystem.None,       // EnergyUpdate
-            PerformanceSubsystem.Face,       // FaceBatch
-            PerformanceSubsystem.Look,       // LookBatch
-            PerformanceSubsystem.None,       // GlanceBatch
-            PerformanceSubsystem.Sync,       // DirectRoleSync
-            PerformanceSubsystem.Sync,       // CedModRoleSync
-            PerformanceSubsystem.Sync,       // CedModPostfix
-            PerformanceSubsystem.Scheduler,  // SchedulerOverhead
-            PerformanceSubsystem.Monitoring, // Governor
-            PerformanceSubsystem.Monitoring, // ProfilerOverhead
-            PerformanceSubsystem.Sync,       // DirectVisibilitySync
-        };
-
-        for (int index = 0; index < (int)PerformanceMetric.Count; index++)
-        {
-            PerformanceMetric metric = (PerformanceMetric)index;
-            PerformanceMetricDefinition definition = PerformanceMetricCatalog.Get(metric);
-            Equal(budgeted[index], definition.CountsTowardTalkyBudget, metric + " budget mapping");
-            Equal(sampleEvery[index], definition.DefaultSampleEvery, metric + " sample cadence");
-            Equal(subsystem[index], definition.SummarySubsystem, metric + " summary group");
-            Equal(
-                budgeted[index],
-                PerformanceWindow.CountsTowardTalkyBudget(metric),
-                metric + " profiler budget mapping");
+            PerformanceMetric metric = (PerformanceMetric)i;
+            int cadence = metric == PerformanceMetric.LookSync ? 64 :
+                          metric == PerformanceMetric.VoicePacket ? 8 : 1;
+            Equal(cadence, PerformanceMetricCatalog.DefaultSampleEvery(metric), metric + " sampling cadence");
+            profiler.RecordDurationTicks(metric, 2L);
         }
-
-        Throws<ArgumentOutOfRangeException>(
-            () => PerformanceMetricCatalog.Get(PerformanceMetric.Count),
-            "Metric catalog rejects sentinel");
-        True(
-            !PerformanceWindow.CountsTowardTalkyBudget(PerformanceMetric.Count),
-            "Profiler budget wrapper preserves invalid-metric behavior");
-
-        PerformanceProfiler profiler = new PerformanceProfiler(2, 60, 1000L, 0L);
-        for (int index = 0; index < (int)PerformanceMetric.Count; index++)
-            profiler.RecordDurationTicks((PerformanceMetric)index, index + 1L);
-        for (int index = 0; index < (int)PerformanceCounter.Count; index++)
-            profiler.Increment((PerformanceCounter)index, index + 1L);
+        Throws<ArgumentOutOfRangeException>(() => PerformanceMetricCatalog.DefaultSampleEvery(PerformanceMetric.Count),
+            "The metric sentinel is not measurable");
+        profiler.Increment(PerformanceCounter.VoicePackets, 150L);
+        profiler.Increment(PerformanceCounter.VoiceDecodeFailures, 1L);
         profiler.RecordFrameMilliseconds(10d);
-        profiler.RecordFrameMilliseconds(20d);
-        True(profiler.TryCloseWindow(2000L, out PerformanceWindow window), "Summary source closes");
-
-        PerformanceBreakdown breakdown = PerformanceBreakdown.FromWindow(window);
-        Near(1d, breakdown.VoiceMilliseconds, 0d, "Summary voice excludes nested decode");
-        Near(4d, breakdown.FaceMilliseconds, 0d, "Summary face group");
-        Near(5d, breakdown.LookMilliseconds, 0d, "Summary look excludes nested glance");
-        Near(10d, breakdown.SchedulerMilliseconds, 0d, "Summary scheduler group");
-        Near(37d, breakdown.SyncMilliseconds, 0d, "Summary combines all sync paths");
-        Near(23d, breakdown.MonitoringMilliseconds, 0d, "Summary combines monitor overhead");
+        profiler.RecordFrameMilliseconds(15d);
+        True(profiler.TryCloseWindow(2000L, out PerformanceWindow first), "First summary window closes");
+        Near(10d, first.TotalTalkyMilliseconds, 1e-9d, "Five disjoint work categories contribute once each");
 
         PerformanceSummaryAccumulator summary = new PerformanceSummaryAccumulator();
-        summary.Reset(100d);
-        summary.RecordEligibleFrame(10, 2, 3, 20d, 50, true);
-        summary.RecordEligibleFrame(20, 4, 5, 25d, 40, true);
-        summary.AddWindow(window, breakdown);
-
-        Near(100d, summary.StartedAt, 0d, "Summary start time");
-        Equal(1L, summary.WindowCount, "Summary window count");
-        Equal(2L, summary.FrameCount, "Summary frame count");
-        Near(57d, summary.TotalTalkyMilliseconds, 0d, "Summary budget total");
-        Near(28.5d, summary.TalkyMillisecondsPerFrame, 0d, "Summary Talky per frame");
-        Near(28.5d, summary.TalkyMillisecondsPerSecond, 0d, "Summary Talky per second");
-        Near(15d, summary.AveragePlayers, 0d, "Summary average players");
-        Near(3d, summary.AverageRecentSpeakers, 0d, "Summary average speakers");
-        Near(4d, summary.AverageActiveLooks, 0d, "Summary average active looks");
-        Near(1000d / 22.5d, summary.SmoothTickrate, 1e-9d, "Summary smooth tickrate");
-        Near(45d, summary.TargetTickrate, 0d, "Summary target tickrate");
-        Near(
-            18.5d,
-            summary.GetSubsystemMillisecondsPerFrame(PerformanceSubsystem.Sync),
-            0d,
-            "Summary sync per frame");
-        Near(
-            100d / 57d,
-            summary.GetSubsystemShare(PerformanceSubsystem.Voice),
-            1e-9d,
-            "Summary subsystem share");
-        Equal(1L, summary.GetCounter(PerformanceCounter.VoicePackets), "Summary voice counter");
-        Equal(10L, summary.GetCounter(PerformanceCounter.EmotionWrites), "Summary emotion counter");
+        summary.Reset(3d);
         summary.ObserveTier(PerformanceTier.Full);
+        summary.RecordEligibleFrame(12, 4, 2, 20d, 60, true);
+        summary.AddWindow(first);
+        profiler.RecordFrameMilliseconds(20d);
+        profiler.RecordDurationTicks(PerformanceMetric.FaceBatch, 2L);
+        profiler.Increment(PerformanceCounter.VoicePackets, 100L);
+        True(profiler.TryCloseWindow(4000L, out PerformanceWindow second), "Second summary window closes");
         summary.ObserveTier(PerformanceTier.Economy);
-        Equal(PerformanceTier.Full, summary.FirstObservedTier, "Summary first observed tier");
-        Equal(PerformanceTier.Economy, summary.LastObservedTier, "Summary last observed tier");
-        Equal(1L, summary.PolicyChangeCount, "Summary policy change count");
+        summary.RecordEligibleFrame(8, 2, 0, 0d, 0, false);
+        summary.AddWindow(second);
 
-        string message = summary.CreateLogMessage(
-            PerformanceMode.Automatic,
-            PerformanceTier.Full,
-            PerformanceTier.Economy,
-            GovernorReason.SoftTalkyBudget);
-        True(message.Contains("effective_tier=Economy"), "Summary message effective tier");
-        True(
-            message.Contains("observed_tier_span=Full->Economy, policy_changes=1"),
-            "Summary message identifies mixed-tier evidence");
-        True(
-            message.Contains($"voice={0.5d:F3} ({100d / 57d:F1}%)"),
-            "Summary message voice field");
-        True(
-            message.Contains($"frame_monitor_lower_bound={11.5d:F3} ms/frame"),
-            "Summary message monitoring lower-bound field");
-        True(
-            !message.Contains("profiler="),
-            "Summary does not imply the frame monitor is total profiler overhead");
-        True(message.Contains("sync_entries=7"), "Summary message counter values");
-        True(message.Contains("look_selector_calls=25"), "Summary selector call diagnostics");
-        True(
-            message.Contains("look_selector_pass_throughs=26"),
-            "Summary selector pass-through diagnostics");
-        True(message.Contains("look_selector_rewrites=27"), "Summary selector rewrite diagnostics");
-        True(
-            message.Contains("look_selector_scratch_allocations=28"),
-            "Summary selector allocation diagnostics");
-        True(message.Contains("look_selector_failures=29"), "Summary selector failure diagnostics");
-        string probeMessage = summary.CreateLogMessage(
-            PerformanceMode.Automatic,
-            PerformanceTier.Full,
-            PerformanceTier.NoGlancing,
-            PerformanceTier.FaceOnly,
-            true,
-            GovernorReason.Recovery);
-        True(probeMessage.Contains("committed_tier=FaceOnly"), "Summary message committed tier");
-        True(probeMessage.Contains("recovery_probe=active"), "Summary message recovery probe state");
-        summary.ObserveTier(PerformanceTier.Full);
-        string roundTripMessage = summary.CreateLogMessage(
-            PerformanceMode.Automatic,
-            PerformanceTier.Full,
-            PerformanceTier.Full,
-            GovernorReason.Recovery);
-        True(
-            roundTripMessage.Contains("observed_tier_span=Full->Full, policy_changes=2"),
-            "Summary preserves round-trip policy changes");
-
-        summary.Reset(200d);
-        summary.RecordEligibleFrame(1, 0, 0, double.NaN, 0, false);
-        Near(0d, summary.SmoothTickrate, 0d, "Summary ignores unavailable smooth tickrate");
-        summary.Reset(200d);
-        summary.AddWindow(window, breakdown);
-        summary.RecordEligibleFrame(10, 2, 3, 20d, 50, true);
-        summary.Reset(200d);
-        long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
-        for (int iteration = 0; iteration < 1000; iteration++)
-        {
-            breakdown = PerformanceBreakdown.FromWindow(window);
-            summary.AddWindow(window, breakdown);
-            summary.RecordEligibleFrame(10, 2, 3, 20d, 50, true);
-            summary.ObserveTier((PerformanceTier)(iteration % 2));
-            _measurementSink += breakdown.SyncMilliseconds;
-            _measurementSink += PerformanceMetricCatalog.DefaultSampleEvery(
-                (PerformanceMetric)(iteration % (int)PerformanceMetric.Count));
-        }
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
-        Equal(0L, allocated, "Summary accumulation steady-state allocation");
-
-        summary.Reset(300d);
-        True(!summary.HasWindows, "Summary reset clears windows");
-        Equal(0L, summary.FrameCount, "Summary reset clears frames");
-        Near(0d, summary.GetSubsystemMilliseconds(PerformanceSubsystem.Sync), 0d, "Summary reset clears groups");
-        Equal(0L, summary.GetCounter(PerformanceCounter.EmotionWrites), "Summary reset clears counters");
-        True(!summary.HasTierObservations, "Summary reset clears observed tier span");
-        Equal(0L, summary.PolicyChangeCount, "Summary reset clears policy change count");
-    }
-
-    private static void TestPerformanceTransitionTracker()
-    {
-        PerformanceProfiler profiler = new PerformanceProfiler(2, 60, 1000L, 0L);
-        PerformanceTransitionTracker tracker = new PerformanceTransitionTracker(30);
-        long timestamp = 0L;
-        PerformanceWindow window = null;
-        PerformanceBreakdown breakdown = default;
-
-        for (int index = 0; index < 5; index++)
-        {
-            double talky = index == 4 ? 2d : 1d;
-            window = CloseImpactWindow(profiler, ref timestamp, talky, 20d, 10, 2, 3);
-            breakdown = PerformanceBreakdown.FromWindow(window);
-            tracker.RecordWindow(
-                window,
-                breakdown,
-                PerformanceTier.Full,
-                true);
-        }
-
-        tracker.Start(
-            PerformanceTier.Full,
-            PerformanceTier.Economy,
-            GovernorReason.SoftTalkyBudget,
-            10d,
-            10);
-        True(tracker.IsActive, "Transition tracker starts observation");
-
-        for (int index = 0; index < 4; index++)
-        {
-            window = CloseImpactWindow(profiler, ref timestamp, 0.4d, 16d, 12, 3, 4);
-            breakdown = PerformanceBreakdown.FromWindow(window);
-            tracker.RecordWindow(
-                window,
-                breakdown,
-                PerformanceTier.Economy,
-                true);
-        }
-
-        True(
-            !tracker.TryComplete(18d, out _),
-            "Transition impact waits for ten complete post-change seconds");
-
-        window = CloseImpactWindow(profiler, ref timestamp, 0.4d, 16d, 12, 3, 4);
-        breakdown = PerformanceBreakdown.FromWindow(window);
-        tracker.RecordWindow(
-            window,
-            breakdown,
-            PerformanceTier.Economy,
-            true);
-
-        True(
-            tracker.TryComplete(20d, out PerformanceTransitionImpact impact),
-            "Transition impact completes at ten-second boundary");
-        Equal(1L, impact.Sequence, "Transition impact sequence");
-        Equal(PerformanceTier.Full, impact.FromTier, "Transition impact source tier");
-        Equal(PerformanceTier.Economy, impact.ToTier, "Transition impact target tier");
-        Equal(GovernorReason.SoftTalkyBudget, impact.TransitionReason, "Transition impact reason");
-        Equal(5L, impact.Before.WindowCount, "Transition impact before windows");
-        Equal(5L, impact.After.WindowCount, "Transition impact after windows");
-        True(impact.HasCompleteBaseline, "Transition impact has complete baseline");
-        True(impact.HasCompleteAfter, "Transition impact has complete after evidence");
-        Near(1.2d, impact.Before.TalkyMillisecondsPerFrame, 1e-9d, "Transition impact before Talky");
-        Near(0.4d, impact.After.TalkyMillisecondsPerFrame, 1e-9d, "Transition impact after Talky");
-        True(
-            impact.After.FrameP95Milliseconds < impact.Before.FrameP95Milliseconds,
-            "Transition impact merges lower post-change server p95");
-        Near(10d, impact.Before.AveragePlayers, 1e-9d, "Transition impact before population");
-        Near(12d, impact.After.AveragePlayers, 1e-9d, "Transition impact after population");
-        Near(10d, impact.Before.VoicePacketsPerSecond, 1e-9d, "Transition impact workload rate");
-        True(!tracker.IsActive, "Completed transition clears observation");
-        string impactMessage =
-            PerformanceTransitionReportFormatter.CreateLogMessage(new Config(), impact);
-        True(impactMessage.Contains("status=observed"), "Transition report outcome");
-        True(impactMessage.Contains("baseline=complete, after=complete"), "Transition report evidence state");
-        True(impactMessage.Contains("face_rate"), "Transition report names effective rate change");
-        True(impactMessage.Contains("talky=1.200->0.400"), "Transition report before/after cost");
-        True(impactMessage.Contains("observational"), "Transition report qualifies server delta");
-
-        Config reloadBefore = new Config();
-        Config reloadAfter = new Config
-        {
-            EnableReactionOnHurt = false,
-            EnableEmoteOnConsumables = false,
-        };
-        string reloadChanges = PerformanceTransitionReportFormatter.DescribePolicyChanges(
-            EffectivePerformancePolicy.Create(reloadBefore, PerformanceTier.Full),
-            EffectivePerformancePolicy.Create(reloadAfter, PerformanceTier.Full));
-        True(
-            reloadChanges.Contains("face_reactions on->off"),
-            "Policy diff reports reaction-only reload changes");
-        True(
-            reloadChanges.Contains("consumable_emotes on->off"),
-            "Policy diff reports consumable-only reload changes");
-
-        tracker.Start(
-            PerformanceTier.Economy,
-            PerformanceTier.NoGlancing,
-            GovernorReason.Recovery,
-            20d,
-            10);
-        for (int index = 0; index < 4; index++)
-        {
-            window = CloseImpactWindow(profiler, ref timestamp, 0.3d, 15d, 12, 2, 2);
-            breakdown = PerformanceBreakdown.FromWindow(window);
-            tracker.RecordWindow(
-                window,
-                breakdown,
-                PerformanceTier.NoGlancing,
-                true);
-        }
-
-        window = CloseImpactWindow(profiler, ref timestamp, 0.3d, 15d, 0, 0, 0);
-        breakdown = PerformanceBreakdown.FromWindow(window);
-        tracker.RecordWindow(
-            window,
-            breakdown,
-            PerformanceTier.NoGlancing,
-            false);
-
-        for (int index = 0; index < 4; index++)
-        {
-            window = CloseImpactWindow(profiler, ref timestamp, 0.3d, 15d, 11, 2, 2);
-            breakdown = PerformanceBreakdown.FromWindow(window);
-            tracker.RecordWindow(
-                window,
-                breakdown,
-                PerformanceTier.NoGlancing,
-                true);
-        }
-
-        True(
-            !tracker.TryComplete(38d, out _),
-            "Ineligible transition window resets post-change evidence");
-        window = CloseImpactWindow(profiler, ref timestamp, 0.3d, 15d, 11, 2, 2);
-        breakdown = PerformanceBreakdown.FromWindow(window);
-        tracker.RecordWindow(
-            window,
-            breakdown,
-            PerformanceTier.NoGlancing,
-            true);
-        True(
-            tracker.TryFinish(
-                40d,
-                PerformanceImpactOutcome.RecoveryAccepted,
-                GovernorReason.RecoveryProbeSucceeded,
-                out impact),
-            "Transition tracker returns explicitly accepted recovery");
-        Equal(5L, impact.After.WindowCount, "Only fresh eligible windows survive reset");
-        Equal(PerformanceImpactOutcome.RecoveryAccepted, impact.Outcome, "Recovery impact outcome");
-        Equal(
-            GovernorReason.RecoveryProbeSucceeded,
-            impact.CompletionReason,
-            "Recovery impact completion reason");
-
-        PerformanceProfiler reuseProfiler =
-            new PerformanceProfiler(1, 2, 1000L, 0L);
-        PerformanceTransitionTracker reuseTracker =
-            new PerformanceTransitionTracker(4);
-        long reuseTimestamp = 0L;
-        for (int index = 1; index <= 4; index++)
-        {
-            PerformanceWindow reuseWindow = CloseImpactWindow(
-                reuseProfiler,
-                ref reuseTimestamp,
-                index,
-                10d,
-                8,
-                1,
-                1);
-            reuseTracker.RecordWindow(
-                reuseWindow,
-                PerformanceBreakdown.FromWindow(reuseWindow),
-                PerformanceTier.Full,
-                true);
-        }
-
-        reuseTracker.Start(
-            PerformanceTier.Full,
-            PerformanceTier.Economy,
-            GovernorReason.SoftTalkyBudget,
-            8d,
-            10);
-        PerformanceWindow reuseAfter = CloseImpactWindow(
-            reuseProfiler,
-            ref reuseTimestamp,
-            0.5d,
-            9d,
-            8,
-            1,
-            1);
-        reuseTracker.RecordWindow(
-            reuseAfter,
-            PerformanceBreakdown.FromWindow(reuseAfter),
-            PerformanceTier.Economy,
-            true);
-        True(
-            reuseTracker.TryFinish(
-                10d,
-                PerformanceImpactOutcome.Interrupted,
-                GovernorReason.HardTalkyBudget,
-                out PerformanceTransitionImpact reuseImpact),
-            "Transition tracker finishes after profiler ring reuse");
-        Equal(2L, reuseImpact.Before.WindowCount, "Tracker excludes invalidated profiler slots");
-        Near(3.5d, reuseImpact.Before.TalkyMillisecondsPerFrame, 1e-9d, "Tracker copied valid baseline before reuse");
-        double copiedBaseline = reuseImpact.Before.TalkyMillisecondsPerFrame;
-        for (int index = 0; index < 4; index++)
-        {
-            reuseAfter = CloseImpactWindow(
-                reuseProfiler,
-                ref reuseTimestamp,
-                9d,
-                30d,
-                1,
-                0,
-                0);
-        }
-        Near(
-            copiedBaseline,
-            reuseImpact.Before.TalkyMillisecondsPerFrame,
-            0d,
-            "Completed impact remains stable after profiler slot reuse");
-
-        tracker.Reset();
-        tracker.RecordWindow(
-            window,
-            breakdown,
-            PerformanceTier.NoGlancing,
-            true);
-        long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
-        for (int iteration = 0; iteration < 10000; iteration++)
-        {
-            tracker.RecordWindow(
-                window,
-                breakdown,
-                PerformanceTier.NoGlancing,
-                true);
-        }
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
-        Equal(0L, allocated, "Transition window recording steady-state allocation");
-
-        tracker.Start(
-            PerformanceTier.NoGlancing,
-            PerformanceTier.FaceOnly,
-            GovernorReason.SoftTalkyBudget,
-            40d,
-            10);
-        tracker.RecordWindow(
-            window,
-            breakdown,
-            PerformanceTier.FaceOnly,
-            true);
-        allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
-        for (int iteration = 0; iteration < 1000; iteration++)
-        {
-            tracker.RecordWindow(
-                window,
-                breakdown,
-                PerformanceTier.FaceOnly,
-                true);
-        }
-        allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
-        Equal(0L, allocated, "Active transition accumulation steady-state allocation");
-    }
-
-    private static PerformanceWindow CloseImpactWindow(
-        PerformanceProfiler profiler,
-        ref long timestamp,
-        double talkyMillisecondsPerFrame,
-        double frameMilliseconds,
-        int players,
-        int recentSpeakers,
-        int activeLooks)
-    {
-        const int frameCount = 10;
-        long talkyTicks = (long)Math.Round(talkyMillisecondsPerFrame * frameCount);
-        profiler.RecordDurationTicks(PerformanceMetric.VoicePacket, talkyTicks);
-        profiler.Increment(PerformanceCounter.VoicePackets, 20L);
-        profiler.Increment(PerformanceCounter.TrackedPlayers, players * frameCount);
-        profiler.Increment(PerformanceCounter.RecentSpeakers, recentSpeakers * frameCount);
-        profiler.Increment(PerformanceCounter.ActiveLookTargets, activeLooks * frameCount);
-        profiler.Increment(PerformanceCounter.SyncEntries, 100L);
-        profiler.Increment(PerformanceCounter.Rewrites, 5L);
-        for (int frame = 0; frame < frameCount; frame++)
-            profiler.RecordFrameMilliseconds(frameMilliseconds);
-
-        timestamp += 2000L;
-        True(profiler.TryCloseWindow(timestamp, out PerformanceWindow window), "Impact source window closes");
-        return window;
+        Equal(2L, summary.WindowCount, "Completed windows accumulated");
+        Equal(3L, summary.FrameCount, "Frames accumulated");
+        Near(4d, summary.TalkyMillisecondsPerFrame, 1e-9d, "Windows are weighted by frame count");
+        Near(20.25d, summary.FrameP95Milliseconds, 1e-9d, "Merged frame p95 survives buffer reuse");
+        Near(50d, summary.SmoothTickrate, 1e-9d, "Only valid smooth frame samples determine tickrate");
+        Near(60d, summary.TargetTickrate, 1e-9d, "Only valid targets enter summaries");
+        Near(10d, summary.AveragePlayers, 1e-9d, "Player average");
+        Near(3d, summary.AverageRecentSpeakers, 1e-9d, "Recent speaker average");
+        Near(1d, summary.AverageActiveLooks, 1e-9d, "Active look average");
+        Equal(1L, summary.PolicyChangeCount, "Mixed-tier interval is identified");
+        string message = summary.CreateLogMessage(PerformanceMode.Automatic, PerformanceTier.Economy, true);
+        True(message.Contains("Automatic/Economy") && message.Contains("recovery probe"), "Policy and probe status");
+        True(message.Contains("voice packets 250, decode failures 1"), "Summarizes voice counts");
+        True(message.Length < 300 && !message.Contains("look_selector"), "Periodic report stays concise");
+        summary.Reset(8d);
+        True(!summary.HasWindows && !summary.HasTierObservations, "Summary reset clears windows and tier changes");
+        Near(0d, summary.FrameP95Milliseconds, 1e-9d, "Reset clears the frame histogram");
+        Near(8d, summary.StartedAt, 1e-9d, "Reset starts a fresh interval");
+        Throws<ArgumentNullException>(() => summary.AddWindow(null), "Rejects missing summary data");
     }
 
     private static bool IsRecentSpeech(double lastPacketSeconds, double nowSeconds, double durationMilliseconds)

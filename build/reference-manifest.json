@@ -1,258 +1,462 @@
 {
   "schemaVersion": 1,
-  "runtimeVersion": "SCP:SL 14.2.8",
+  "runtimeVersion": "SCP:SL 15.0 public beta",
   "advisoryPolicy": {
-    "maxReportAgeHours": 24
+    "maxReportAgeHours": 24,
+    "hostInventory": "host-inventory.scpsl-15.0.json",
+    "hostInventorySha256": "C714BC6E5600B9DEDF6C76278A9E31D40DA2BF78BE9D10C53EBB17EEEEC71364"
   },
   "toolchain": {
     "msbuild": {
       "fileName": "MSBuild.exe",
-      "fileVersion": "18.10.1.42706",
-      "productVersion": "18.10.1-1.26427.6+3cd27c13eb422ceea9de6fb84d12684e3bcf3188",
-      "sha256": "951A276306A0710F6DA81692784A050A4C2C6452A753FA4AFA124AE35E230A1C",
-      "size": 377168
+      "fileVersion": "18.12.3.55912",
+      "productVersion": "18.12.3-1.26559.12+8df097b6fde5c4f0c66326c9a68d450cfa1810c6",
+      "sha256": "2B6DB2DB3CD988C8D385266F952ECF970084F729A14573E5671866A3C800FAAB",
+      "size": 386856
     },
     "msbuildTopLevel": {
-      "fileCount": 70,
-      "treeSha256": "CE271D9F4D0792FCF9250AF4182594BB847934024D8672A5232E747E57B6264B",
+      "fileCount": 72,
+      "treeSha256": "CBD1031131EC9CF80BC3096010ED78FBAFF5B5B386BC93EA35FD80CE51A3A927",
       "hashFormat": "ordinal filename, tab, decimal size, tab, uppercase SHA-256; LF joined"
     },
     "csharpCompiler": {
       "fileName": "csc.exe",
-      "fileVersion": "5.1000.26.38003",
-      "productVersion": "5.10.0-1.26380.3+6cf38df40de9a5fa4b2e996807fe195d4c4d1f98",
-      "sha256": "0597F6C927A68BFF955D80A3432D72CDEE8F448F42CB98CEDAE5174176C62F1A",
-      "size": 65824
+      "fileVersion": "5.1200.26.50202",
+      "productVersion": "5.12.0-1.26502.2+1324e1d34a0490454837a22370e75bbaeecffb87",
+      "sha256": "773480351C9A24C39BEAFCCA6B39A6E574032C2D3A67CA339BEDDD885C7B755C",
+      "size": 69448
     },
     "roslynTopLevel": {
       "fileCount": 33,
-      "treeSha256": "803FC0116343CA3D87F1D58752C4D3DD373BFF5DC2288109111C6E59C1E7E65A",
+      "treeSha256": "C23133AD3264B89CD3542A8196B4AB57341D35BD04608A6030D7310AD8A4BFA3",
       "hashFormat": "ordinal filename, tab, decimal size, tab, uppercase SHA-256; LF joined"
     }
   },
   "packages": [
     {
       "id": "ExMod.Exiled",
-      "version": "9.15.2",
-      "packageUrl": "pkg:nuget/ExMod.Exiled@9.15.2",
-      "path": "packages/ExMod.Exiled.9.15.2",
-      "nupkg": "packages/ExMod.Exiled.9.15.2/ExMod.Exiled.9.15.2.nupkg",
-      "sha256": "DF60AF79CBE3D4DBDCE975E74BC33BF97B8A2287EBA487BD882732F24535A76F",
+      "version": "10.0.0-beta1",
+      "packageUrl": "pkg:nuget/ExMod.Exiled@10.0.0-beta1",
+      "path": "packages/ExMod.Exiled.10.0.0-beta1",
+      "nupkg": "packages/ExMod.Exiled.10.0.0-beta1/ExMod.Exiled.10.0.0-beta1.nupkg",
+      "sha256": "615316654949CC9CD8E8F7DC1E055D5D105FBBCFB792139A3627D4EF579986DB",
       "signaturePolicy": "repository-signed"
     }
   ],
   "references": [
     {
       "id": "0Harmony",
-      "source": "exiledDependencies",
+      "source": "harmony",
       "path": "0Harmony.dll",
       "assemblyName": "0Harmony",
-      "assemblyVersion": "2.2.2.0",
-      "packageUrl": "pkg:nuget/Lib.Harmony@2.2.2",
+      "assemblyVersion": "2.4.3.0",
+      "packageUrl": "pkg:nuget/Lib.Harmony@2.4.3",
       "originEvidence": {
         "type": "official-nuget-package-asset",
-        "packageUrl": "pkg:nuget/Lib.Harmony@2.2.2",
-        "downloadUrl": "https://api.nuget.org/v3-flatcontainer/lib.harmony/2.2.2/lib.harmony.2.2.2.nupkg",
-        "nupkgSha256": "2A4767D1C11A2222B2E4141C9F3AB35A86A6F749FFE989BA512CB8B7B74BE8B1",
+        "packageUrl": "pkg:nuget/Lib.Harmony@2.4.3",
+        "downloadUrl": "https://api.nuget.org/v3-flatcontainer/lib.harmony/2.4.3/lib.harmony.2.4.3.nupkg",
+        "nupkgSha256": "F07AF11A0D62447E7E1B6E3FCF1E28FC75D9F8D1ABF2D6EE79AABCDC4DB43E88",
         "signaturePolicy": "repository-signed",
         "assetPath": "lib/net48/0Harmony.dll",
-        "assetSha256": "0DE0118C8F1D4408DE389CA33B46D2FF7778F3A8541B430CAE729EC913D899C7",
-        "assetSize": 931840
+        "assetSha256": "DDC070B57F695ECE6F92C43CF82CF4D863C69685DE96A99EBD9D2FA1D8FA7A19",
+        "assetSize": 2485248
       },
-      "mvid": "0020ee40-255b-4dc7-a0eb-8b2a76225b38",
-      "sha256": "0DE0118C8F1D4408DE389CA33B46D2FF7778F3A8541B430CAE729EC913D899C7",
-      "size": 931840
-    },
-    {
-      "id": "Assembly-CSharp-firstpass",
-      "source": "scpslManaged",
-      "path": "Assembly-CSharp-firstpass.dll",
-      "assemblyName": "Assembly-CSharp-firstpass",
-      "assemblyVersion": "0.0.0.0",
-      "mvid": "ea2db1de-bcd8-4e3c-aab9-97fa5406df5a",
-      "sha256": "67BF73E81A8C0B69D615B51C0E3F6C3B52791EA53CEADC3AE7A0A2FE6118FAF8",
-      "size": 187392
-    },
-    {
-      "id": "Mirror",
-      "source": "scpslManaged",
-      "path": "Mirror.dll",
-      "assemblyName": "Mirror",
-      "assemblyVersion": "0.0.0.0",
-      "mvid": "d1a7efcd-ad45-40ce-9f00-18b9b7f2ea2e",
-      "sha256": "1DDCAEF387301EB3A4A7FFF82948035C5A114699BB0886BF5A0454D7193B33CB",
-      "size": 191488
-    },
-    {
-      "id": "Pooling",
-      "source": "scpslManaged",
-      "path": "Pooling.dll",
-      "assemblyName": "Pooling",
-      "assemblyVersion": "0.0.0.0",
-      "mvid": "ffc6150f-2c49-409d-84cb-63ebc535103f",
-      "sha256": "018AC2B5A25CA2B0DB71902A2AA115FD8993BE66709118DB92A80A168CCF5C03",
-      "size": 10752
-    },
-    {
-      "id": "UnityEngine",
-      "source": "scpslManaged",
-      "path": "UnityEngine.dll",
-      "assemblyName": "UnityEngine",
-      "assemblyVersion": "0.0.0.0",
-      "mvid": "7cd5ec30-d626-40cf-b7e3-4d718a3e3ea1",
-      "sha256": "2B50ADD050FD9287ED6CEA220E4D4068F865A9FCA04FC6C4BDBD54F97EC09304",
-      "size": 168632
-    },
-    {
-      "id": "UnityEngine.AnimationModule",
-      "source": "scpslManaged",
-      "path": "UnityEngine.AnimationModule.dll",
-      "assemblyName": "UnityEngine.AnimationModule",
-      "assemblyVersion": "0.0.0.0",
-      "mvid": "b6f9a9bb-f77b-4996-ae75-7d34fbc32263",
-      "sha256": "82890B6187D241C100CDC7D4688C3DEF78C6EB8DFB79278EAA01918D61102CE5",
-      "size": 211640
-    },
-    {
-      "id": "UnityEngine.CoreModule",
-      "source": "scpslManaged",
-      "path": "UnityEngine.CoreModule.dll",
-      "assemblyName": "UnityEngine.CoreModule",
-      "assemblyVersion": "0.0.0.0",
-      "mvid": "6869b160-8d10-4370-ab44-84f8f699b3fc",
-      "sha256": "4DAEFE9737C4BC32350957490BB47EB13DDDF3B47B7FAE8DFD0FDED9DDF24832",
-      "size": 1793208
-    },
-    {
-      "id": "Assembly-CSharp-Publicized",
-      "source": "repository",
-      "path": "packages/ExMod.Exiled.9.15.2/lib/net48/Assembly-CSharp-Publicized.dll",
-      "assemblyName": "Assembly-CSharp",
-      "assemblyVersion": "0.0.0.0",
-      "mvid": "95084bc8-725a-4295-894f-1a97548fd112",
-      "sha256": "535C1EE464C874B9A91BD40FB5A897A34A3ECD3B3BD37FC9F604C25551D8DD58",
-      "size": 4301824
+      "mvid": "d1169573-e7a6-4e79-b0bd-5ac5e113d774",
+      "sha256": "DDC070B57F695ECE6F92C43CF82CF4D863C69685DE96A99EBD9D2FA1D8FA7A19",
+      "size": 2485248
     },
     {
       "id": "CommandSystem.Core",
       "source": "repository",
-      "path": "packages/ExMod.Exiled.9.15.2/lib/net48/CommandSystem.Core.dll",
+      "path": "packages/ExMod.Exiled.10.0.0-beta1/lib/net48/CommandSystem.Core.dll",
       "assemblyName": "CommandSystem.Core",
       "assemblyVersion": "0.0.0.0",
-      "mvid": "85a2fdf0-4a78-44e0-a287-90d420f8eb40",
-      "sha256": "A208474656119CEC431F977516A4B7D64D861347FE0265D731118121B785278E",
+      "mvid": "550af5e3-0090-41ab-ba73-0e06ef020463",
+      "sha256": "A3321C5F87F897104264A30A6CEEE0913D045D89D7BE8FF0E9D9ADB84451A2E9",
       "size": 8704
     },
     {
       "id": "Exiled.API",
       "source": "repository",
-      "path": "packages/ExMod.Exiled.9.15.2/lib/net48/Exiled.API.dll",
+      "path": "packages/ExMod.Exiled.10.0.0-beta1/lib/net48/Exiled.API.dll",
       "assemblyName": "Exiled.API",
-      "assemblyVersion": "9.15.2.0",
-      "mvid": "aed00ae1-f09b-4f30-98e5-3888d00ca880",
-      "sha256": "5AB61343C464493227083299CBCF8C5C0CB426EE6BFC93073A262C5697A86EA3",
-      "size": 652800
+      "assemblyVersion": "10.0.0.0",
+      "packageUrl": "pkg:nuget/ExMod.Exiled@10.0.0-beta1",
+      "originEvidence": {
+        "type": "official-nuget-package-asset",
+        "packageUrl": "pkg:nuget/ExMod.Exiled@10.0.0-beta1",
+        "downloadUrl": "https://api.nuget.org/v3-flatcontainer/exmod.exiled/10.0.0-beta1/exmod.exiled.10.0.0-beta1.nupkg",
+        "nupkgSha256": "615316654949CC9CD8E8F7DC1E055D5D105FBBCFB792139A3627D4EF579986DB",
+        "signaturePolicy": "repository-signed",
+        "assetPath": "lib/net48/Exiled.API.dll",
+        "assetSha256": "A55E989A21F059B1DF399943298AB1EA648C7AC87A01815A5E30C4C60EA77D39",
+        "assetSize": 779776
+      },
+      "mvid": "0e96b818-0ee2-4092-b7cf-00ce87efd01a",
+      "sha256": "A55E989A21F059B1DF399943298AB1EA648C7AC87A01815A5E30C4C60EA77D39",
+      "size": 779776
     },
     {
       "id": "Exiled.CreditTags",
       "source": "repository",
-      "path": "packages/ExMod.Exiled.9.15.2/lib/net48/Exiled.CreditTags.dll",
+      "path": "packages/ExMod.Exiled.10.0.0-beta1/lib/net48/Exiled.CreditTags.dll",
       "assemblyName": "Exiled.CreditTags",
-      "assemblyVersion": "9.15.2.0",
-      "mvid": "5a1d7c19-8303-4f47-9ef1-8c25e5c919ba",
-      "sha256": "FBD43A9D98E7953E3D19640DC59C759D793F44573EBC2960E8D25CE2C494B9C7",
+      "assemblyVersion": "10.0.0.0",
+      "packageUrl": "pkg:nuget/ExMod.Exiled@10.0.0-beta1",
+      "originEvidence": {
+        "type": "official-nuget-package-asset",
+        "packageUrl": "pkg:nuget/ExMod.Exiled@10.0.0-beta1",
+        "downloadUrl": "https://api.nuget.org/v3-flatcontainer/exmod.exiled/10.0.0-beta1/exmod.exiled.10.0.0-beta1.nupkg",
+        "nupkgSha256": "615316654949CC9CD8E8F7DC1E055D5D105FBBCFB792139A3627D4EF579986DB",
+        "signaturePolicy": "repository-signed",
+        "assetPath": "lib/net48/Exiled.CreditTags.dll",
+        "assetSha256": "1B811217A1B7024D33F8FC13AE628D0454B9BCC8288FAF5BFA1F83E8F5ECE21D",
+        "assetSize": 18944
+      },
+      "mvid": "784c3c2a-529a-448b-aa83-811224c48aeb",
+      "sha256": "1B811217A1B7024D33F8FC13AE628D0454B9BCC8288FAF5BFA1F83E8F5ECE21D",
       "size": 18944
     },
     {
       "id": "Exiled.CustomItems",
       "source": "repository",
-      "path": "packages/ExMod.Exiled.9.15.2/lib/net48/Exiled.CustomItems.dll",
+      "path": "packages/ExMod.Exiled.10.0.0-beta1/lib/net48/Exiled.CustomItems.dll",
       "assemblyName": "Exiled.CustomItems",
-      "assemblyVersion": "9.15.2.0",
-      "mvid": "e6c54a56-0c90-4be7-8b53-371f513e1ba4",
-      "sha256": "1E3CCFF17AAFA0F3D45A66E7BEB65328E566C0395F5B92D38637497B549229C4",
-      "size": 71168
+      "assemblyVersion": "10.0.0.0",
+      "packageUrl": "pkg:nuget/ExMod.Exiled@10.0.0-beta1",
+      "originEvidence": {
+        "type": "official-nuget-package-asset",
+        "packageUrl": "pkg:nuget/ExMod.Exiled@10.0.0-beta1",
+        "downloadUrl": "https://api.nuget.org/v3-flatcontainer/exmod.exiled/10.0.0-beta1/exmod.exiled.10.0.0-beta1.nupkg",
+        "nupkgSha256": "615316654949CC9CD8E8F7DC1E055D5D105FBBCFB792139A3627D4EF579986DB",
+        "signaturePolicy": "repository-signed",
+        "assetPath": "lib/net48/Exiled.CustomItems.dll",
+        "assetSha256": "E0DE4DBB321C1D09BED757C34C178D76930C495BA4529A978D3874F60ACF3038",
+        "assetSize": 73216
+      },
+      "mvid": "6a08f802-af83-49a2-9823-4220709a21f0",
+      "sha256": "E0DE4DBB321C1D09BED757C34C178D76930C495BA4529A978D3874F60ACF3038",
+      "size": 73216
     },
     {
       "id": "Exiled.CustomRoles",
       "source": "repository",
-      "path": "packages/ExMod.Exiled.9.15.2/lib/net48/Exiled.CustomRoles.dll",
+      "path": "packages/ExMod.Exiled.10.0.0-beta1/lib/net48/Exiled.CustomRoles.dll",
       "assemblyName": "Exiled.CustomRoles",
-      "assemblyVersion": "9.15.2.0",
-      "mvid": "7635fb0c-2db5-41f5-9187-74af421e5ea7",
-      "sha256": "F3CD1A498D962DFBB5F4D1192A9DE3A5AF1A5322ED4B1B9822CD3C8E15EA18B1",
-      "size": 64512
+      "assemblyVersion": "10.0.0.0",
+      "packageUrl": "pkg:nuget/ExMod.Exiled@10.0.0-beta1",
+      "originEvidence": {
+        "type": "official-nuget-package-asset",
+        "packageUrl": "pkg:nuget/ExMod.Exiled@10.0.0-beta1",
+        "downloadUrl": "https://api.nuget.org/v3-flatcontainer/exmod.exiled/10.0.0-beta1/exmod.exiled.10.0.0-beta1.nupkg",
+        "nupkgSha256": "615316654949CC9CD8E8F7DC1E055D5D105FBBCFB792139A3627D4EF579986DB",
+        "signaturePolicy": "repository-signed",
+        "assetPath": "lib/net48/Exiled.CustomRoles.dll",
+        "assetSha256": "3DB66923A19C1718545BE9A91FDD061938DCDF99A8B07CC87BD357BD5FA13589",
+        "assetSize": 65024
+      },
+      "mvid": "a42a3436-c4d7-4c5b-b91f-a743debbb5a7",
+      "sha256": "3DB66923A19C1718545BE9A91FDD061938DCDF99A8B07CC87BD357BD5FA13589",
+      "size": 65024
     },
     {
       "id": "Exiled.Events",
       "source": "repository",
-      "path": "packages/ExMod.Exiled.9.15.2/lib/net48/Exiled.Events.dll",
+      "path": "packages/ExMod.Exiled.10.0.0-beta1/lib/net48/Exiled.Events.dll",
       "assemblyName": "Exiled.Events",
-      "assemblyVersion": "9.15.2.0",
-      "mvid": "2723d83a-3be7-45a8-b4de-110733ee4e2f",
-      "sha256": "97C123C715028C9D4E4DF09FC5FC977DB79B9C5F66815B0DB9049FB20757DA49",
-      "size": 1040384
+      "assemblyVersion": "10.0.0.0",
+      "packageUrl": "pkg:nuget/ExMod.Exiled@10.0.0-beta1",
+      "originEvidence": {
+        "type": "official-nuget-package-asset",
+        "packageUrl": "pkg:nuget/ExMod.Exiled@10.0.0-beta1",
+        "downloadUrl": "https://api.nuget.org/v3-flatcontainer/exmod.exiled/10.0.0-beta1/exmod.exiled.10.0.0-beta1.nupkg",
+        "nupkgSha256": "615316654949CC9CD8E8F7DC1E055D5D105FBBCFB792139A3627D4EF579986DB",
+        "signaturePolicy": "repository-signed",
+        "assetPath": "lib/net48/Exiled.Events.dll",
+        "assetSha256": "566F730B29A91EAD0D71FF425184EB4FEA484F5E98F3E2E267B3508120830505",
+        "assetSize": 919552
+      },
+      "mvid": "69091cf0-8613-43c8-98e4-2dcf070ea1cd",
+      "sha256": "566F730B29A91EAD0D71FF425184EB4FEA484F5E98F3E2E267B3508120830505",
+      "size": 919552
     },
     {
       "id": "Exiled.Loader",
       "source": "repository",
-      "path": "packages/ExMod.Exiled.9.15.2/lib/net48/Exiled.Loader.dll",
+      "path": "packages/ExMod.Exiled.10.0.0-beta1/lib/net48/Exiled.Loader.dll",
       "assemblyName": "Exiled.Loader",
-      "assemblyVersion": "9.15.2.0",
-      "mvid": "8c87214d-c176-48a7-810b-b8dec3e17f7c",
-      "sha256": "C8AE9EBB929BA76484046EFCF3349BD5FA63C9A6BE2C7CE59ED43FBC9A99E78E",
-      "size": 77824
+      "assemblyVersion": "10.0.0.0",
+      "packageUrl": "pkg:nuget/ExMod.Exiled@10.0.0-beta1",
+      "originEvidence": {
+        "type": "official-nuget-package-asset",
+        "packageUrl": "pkg:nuget/ExMod.Exiled@10.0.0-beta1",
+        "downloadUrl": "https://api.nuget.org/v3-flatcontainer/exmod.exiled/10.0.0-beta1/exmod.exiled.10.0.0-beta1.nupkg",
+        "nupkgSha256": "615316654949CC9CD8E8F7DC1E055D5D105FBBCFB792139A3627D4EF579986DB",
+        "signaturePolicy": "repository-signed",
+        "assetPath": "lib/net48/Exiled.Loader.dll",
+        "assetSha256": "E125920AF421A75781C3653BBA3E24A195001214929442AD025A2563288673E3",
+        "assetSize": 78336
+      },
+      "mvid": "c9701f34-bac4-47cf-be87-856c8a610887",
+      "sha256": "E125920AF421A75781C3653BBA3E24A195001214929442AD025A2563288673E3",
+      "size": 78336
     },
     {
       "id": "Exiled.Permissions",
       "source": "repository",
-      "path": "packages/ExMod.Exiled.9.15.2/lib/net48/Exiled.Permissions.dll",
+      "path": "packages/ExMod.Exiled.10.0.0-beta1/lib/net48/Exiled.Permissions.dll",
       "assemblyName": "Exiled.Permissions",
-      "assemblyVersion": "9.15.2.0",
-      "mvid": "8900804b-5db2-46ec-815d-79103879e728",
-      "sha256": "D9B1D367B303C2E5B64E62105728982FA8AACB740D573171D4587F03163B2AFF",
-      "size": 24064
+      "assemblyVersion": "10.0.0.0",
+      "packageUrl": "pkg:nuget/ExMod.Exiled@10.0.0-beta1",
+      "originEvidence": {
+        "type": "official-nuget-package-asset",
+        "packageUrl": "pkg:nuget/ExMod.Exiled@10.0.0-beta1",
+        "downloadUrl": "https://api.nuget.org/v3-flatcontainer/exmod.exiled/10.0.0-beta1/exmod.exiled.10.0.0-beta1.nupkg",
+        "nupkgSha256": "615316654949CC9CD8E8F7DC1E055D5D105FBBCFB792139A3627D4EF579986DB",
+        "signaturePolicy": "repository-signed",
+        "assetPath": "lib/net48/Exiled.Permissions.dll",
+        "assetSha256": "AFE09B70383AD18C6B1A764EC01D5D073910FC469952A0DF6933AA7CC452AE0B",
+        "assetSize": 24576
+      },
+      "mvid": "1edb6898-00a8-4c9f-9a2e-73141724b137",
+      "sha256": "AFE09B70383AD18C6B1A764EC01D5D073910FC469952A0DF6933AA7CC452AE0B",
+      "size": 24576
     },
     {
       "id": "LabApi",
       "source": "repository",
-      "path": "packages/ExMod.Exiled.9.15.2/lib/net48/LabApi.dll",
+      "path": "packages/ExMod.Exiled.10.0.0-beta1/lib/net48/LabApi.dll",
       "assemblyName": "LabApi",
-      "assemblyVersion": "1.1.7.0",
-      "packageUrl": "pkg:nuget/Northwood.LabAPI@1.1.7",
+      "assemblyVersion": "2.0.0.0",
+      "mvid": "6581733d-ea82-4e93-a4d3-9b7e9255341c",
+      "sha256": "BB45433C498060DBECD3DD7C3E4BDB5E710D815E05381CCF7B13F11991DB407A",
+      "size": 824832,
+      "derivedFrom": "Game.LabApi",
+      "packageUrl": "pkg:nuget/Northwood.LabAPI@2.0.0-beta.2",
       "originEvidence": {
         "type": "official-nuget-package-asset",
-        "packageUrl": "pkg:nuget/Northwood.LabAPI@1.1.7",
-        "downloadUrl": "https://api.nuget.org/v3-flatcontainer/northwood.labapi/1.1.7/northwood.labapi.1.1.7.nupkg",
-        "nupkgSha256": "6877CB8C4A91FA2F9695C3E9D8E9AC98B2B3F9A6C4346EBFD418895CCD7EB0D9",
+        "packageUrl": "pkg:nuget/Northwood.LabAPI@2.0.0-beta.2",
+        "downloadUrl": "https://api.nuget.org/v3-flatcontainer/northwood.labapi/2.0.0-beta.2/northwood.labapi.2.0.0-beta.2.nupkg",
+        "nupkgSha256": "12E573DE2CE20EF0454E71B21EE560FE91EE41B111C4C669C932C873E58D8AD5",
         "signaturePolicy": "repository-signed",
         "assetPath": "lib/net48/LabApi.dll",
-        "assetSha256": "87E0ED61AC027BDF0CF4F03BB06C73E7F15A82763571F05BDC2F6960EADB5696",
-        "assetSize": 822784
-      },
-      "mvid": "3cd6265e-a130-458f-b1f2-e3e6e32f461b",
-      "sha256": "87E0ED61AC027BDF0CF4F03BB06C73E7F15A82763571F05BDC2F6960EADB5696",
-      "size": 822784
+        "assetSha256": "BB45433C498060DBECD3DD7C3E4BDB5E710D815E05381CCF7B13F11991DB407A",
+        "assetSize": 824832
+      }
+    },
+    {
+      "id": "Northwood.SCPSL-Publicized",
+      "source": "repository",
+      "path": "packages/ExMod.Exiled.10.0.0-beta1/lib/net48/Northwood.SCPSL-Publicized.dll",
+      "assemblyName": "Northwood.SCPSL",
+      "assemblyVersion": "0.0.0.0",
+      "mvid": "a94da799-3f0e-4bc7-863c-8a234b779fe4",
+      "sha256": "99EA2BBF66F3804ABFAB05A270440E80E35301A806C12D81FC86D32861C23942",
+      "size": 4932608,
+      "derivedFrom": "Game.Northwood.SCPSL"
     },
     {
       "id": "NorthwoodLib",
       "source": "repository",
-      "path": "packages/ExMod.Exiled.9.15.2/lib/net48/NorthwoodLib.dll",
+      "path": "packages/ExMod.Exiled.10.0.0-beta1/lib/net48/NorthwoodLib.dll",
       "assemblyName": "NorthwoodLib",
-      "assemblyVersion": "1.4.0.0",
-      "mvid": "d2d9c50e-d2da-4325-af54-3605b745181b",
-      "sha256": "0672CDAE67F0CCC1AF0B7CB60914C46FE4A067ED9B42A70DC5F4FD16E2DF7BCE",
-      "size": 48224
+      "assemblyVersion": "1.5.0.0",
+      "mvid": "6aaef22e-f15b-4ece-af1f-63daf4c98bb3",
+      "sha256": "1661476E978D737958E5454965D814ECA180772AF9AE8C05228C93A5F8FFAB42",
+      "size": 50264
     },
     {
       "id": "YamlDotNet",
       "source": "repository",
-      "path": "packages/ExMod.Exiled.9.15.2/lib/net48/YamlDotNet.dll",
+      "path": "packages/ExMod.Exiled.10.0.0-beta1/lib/net48/YamlDotNet.dll",
       "assemblyName": "YamlDotNet",
       "assemblyVersion": "11.0.0.0",
       "mvid": "2af5e758-5df3-4fbc-8def-e986ebd40c09",
       "sha256": "4096835E9924C81D9DB39C9ED985E11EF8FAEAB3971870308E81C269D963E8F3",
-      "size": 221696
+      "size": 221696,
+      "packageUrl": "pkg:nuget/YamlDotNet@11.1.3-nullable-enums-0003",
+      "originEvidence": {
+        "type": "official-nuget-package-asset",
+        "packageUrl": "pkg:nuget/YamlDotNet@11.1.3-nullable-enums-0003",
+        "downloadUrl": "https://api.nuget.org/v3-flatcontainer/yamldotnet/11.1.3-nullable-enums-0003/yamldotnet.11.1.3-nullable-enums-0003.nupkg",
+        "nupkgSha256": "09EEC3D4B6C3E97B630429CB8FEF5F125952DA365CD7E08D301E6E0381402CCF",
+        "signaturePolicy": "repository-signed",
+        "assetPath": "lib/net45/YamlDotNet.dll",
+        "assetSha256": "4096835E9924C81D9DB39C9ED985E11EF8FAEAB3971870308E81C269D963E8F3",
+        "assetSize": 221696
+      }
+    },
+    {
+      "id": "Game.CommandSystem.Core",
+      "source": "scpslManaged",
+      "path": "CommandSystem.Core.dll",
+      "assemblyName": "CommandSystem.Core",
+      "assemblyVersion": "0.0.0.0",
+      "mvid": "550af5e3-0090-41ab-ba73-0e06ef020463",
+      "sha256": "A3321C5F87F897104264A30A6CEEE0913D045D89D7BE8FF0E9D9ADB84451A2E9",
+      "size": 8704
+    },
+    {
+      "id": "Game.DigitalDust",
+      "source": "scpslManaged",
+      "path": "DigitalDust.dll",
+      "assemblyName": "DigitalDust",
+      "assemblyVersion": "0.0.0.0",
+      "mvid": "5853f100-c874-424b-8ea8-78f0aa6edf1c",
+      "sha256": "4D899EA5E78024589048B045BAAF12FF8EA11D31C508367B81C13F7C4211063C",
+      "size": 101888
+    },
+    {
+      "id": "Game.LabApi",
+      "source": "scpslManaged",
+      "path": "LabApi.dll",
+      "assemblyName": "LabApi",
+      "assemblyVersion": "2.0.0.0",
+      "mvid": "6581733d-ea82-4e93-a4d3-9b7e9255341c",
+      "sha256": "BB45433C498060DBECD3DD7C3E4BDB5E710D815E05381CCF7B13F11991DB407A",
+      "size": 824832,
+      "packageUrl": "pkg:nuget/Northwood.LabAPI@2.0.0-beta.2",
+      "originEvidence": {
+        "type": "official-nuget-package-asset",
+        "packageUrl": "pkg:nuget/Northwood.LabAPI@2.0.0-beta.2",
+        "downloadUrl": "https://api.nuget.org/v3-flatcontainer/northwood.labapi/2.0.0-beta.2/northwood.labapi.2.0.0-beta.2.nupkg",
+        "nupkgSha256": "12E573DE2CE20EF0454E71B21EE560FE91EE41B111C4C669C932C873E58D8AD5",
+        "signaturePolicy": "repository-signed",
+        "assetPath": "lib/net48/LabApi.dll",
+        "assetSha256": "BB45433C498060DBECD3DD7C3E4BDB5E710D815E05381CCF7B13F11991DB407A",
+        "assetSize": 824832
+      }
+    },
+    {
+      "id": "Game.LiteNetLib4Mirror",
+      "source": "scpslManaged",
+      "path": "LiteNetLib4Mirror.dll",
+      "assemblyName": "LiteNetLib4Mirror",
+      "assemblyVersion": "0.0.0.0",
+      "mvid": "3255d4c4-d74b-4548-9873-96d68cf89faa",
+      "sha256": "C91CEF2F7D45A57EF7C5606A29D358D1577F14292AF4C6265F35CC5DC60F234A",
+      "size": 222208
+    },
+    {
+      "id": "Game.Mirror",
+      "source": "scpslManaged",
+      "path": "Mirror.dll",
+      "assemblyName": "Mirror",
+      "assemblyVersion": "0.0.0.0",
+      "mvid": "52f3f23f-1bf2-42d6-b86f-764d4fbb5d42",
+      "sha256": "2767D93E19FEED04D9D46E84DB50B57E7E9D681DD57D1F8971D039EC1357560E",
+      "size": 193024
+    },
+    {
+      "id": "Game.Mirror.Components",
+      "source": "scpslManaged",
+      "path": "Mirror.Components.dll",
+      "assemblyName": "Mirror.Components",
+      "assemblyVersion": "0.0.0.0",
+      "mvid": "c94ba100-b931-4235-b907-0889dba300d7",
+      "sha256": "6C7095AEA5BE2849B705419FADAF84F53015BA501E83F99F8B27DF901B3134D7",
+      "size": 103936
+    },
+    {
+      "id": "Game.Northwood.UnityTools",
+      "source": "scpslManaged",
+      "path": "Northwood.UnityTools.dll",
+      "assemblyName": "Northwood.UnityTools",
+      "assemblyVersion": "0.0.0.0",
+      "mvid": "a5d4dbd9-d04d-446e-bc7c-b60cf3f9978f",
+      "sha256": "E237AA37AB6695A0A2827D28DCCF14A7B5F3DDC9286F1478A3B862B3A3A9B481",
+      "size": 5120
+    },
+    {
+      "id": "Game.Northwood.Versioning",
+      "source": "scpslManaged",
+      "path": "Northwood.Versioning.dll",
+      "assemblyName": "Northwood.Versioning",
+      "assemblyVersion": "0.0.0.0",
+      "mvid": "03b263f7-49e1-48e0-adbf-4edef516f619",
+      "sha256": "889AE7F09A827BB0A04FE8A348CE9E1FAA3EF36326EB28D579AC7167AC0DF8D7",
+      "size": 6656
+    },
+    {
+      "id": "Game.NorthwoodLib",
+      "source": "scpslManaged",
+      "path": "NorthwoodLib.dll",
+      "assemblyName": "NorthwoodLib",
+      "assemblyVersion": "1.5.0.0",
+      "mvid": "6aaef22e-f15b-4ece-af1f-63daf4c98bb3",
+      "sha256": "1661476E978D737958E5454965D814ECA180772AF9AE8C05228C93A5F8FFAB42",
+      "size": 50264
+    },
+    {
+      "id": "Game.Pooling",
+      "source": "scpslManaged",
+      "path": "Pooling.dll",
+      "assemblyName": "Pooling",
+      "assemblyVersion": "0.0.0.0",
+      "mvid": "ad282684-299f-459a-be6b-eb7ba200b88f",
+      "sha256": "DFE2695142BF22D9BF4F43AD9CFCFE5A050A429EAD502DF5E95383DFD4C11930",
+      "size": 10752
+    },
+    {
+      "id": "Game.UnityEngine",
+      "source": "scpslManaged",
+      "path": "UnityEngine.dll",
+      "assemblyName": "UnityEngine",
+      "assemblyVersion": "0.0.0.0",
+      "mvid": "40914789-2cb9-418d-9076-6a42a65639af",
+      "sha256": "FDAD7CDA64959236816791A9F4F6928936898601B05743BA6A219702CB330F50",
+      "size": 201640
+    },
+    {
+      "id": "Game.UnityEngine.AnimationModule",
+      "source": "scpslManaged",
+      "path": "UnityEngine.AnimationModule.dll",
+      "assemblyName": "UnityEngine.AnimationModule",
+      "assemblyVersion": "0.0.0.0",
+      "mvid": "71461a0d-0f53-4cd5-8ef5-eec0fcd68a58",
+      "sha256": "795D436C34CFF69CF24B93033F207E212F20780153F989104FE84A3076C04F9E",
+      "size": 216488
+    },
+    {
+      "id": "Game.UnityEngine.CoreModule",
+      "source": "scpslManaged",
+      "path": "UnityEngine.CoreModule.dll",
+      "assemblyName": "UnityEngine.CoreModule",
+      "assemblyVersion": "0.0.0.0",
+      "mvid": "7de857c1-418b-498d-a039-6a74c705529a",
+      "sha256": "2A208074A2131E4C376DECA069ECDD7CD16387658BD3CDD0B04BF9021786FB10",
+      "size": 1997744
+    },
+    {
+      "id": "Game.YamlDotNet",
+      "source": "scpslManaged",
+      "path": "YamlDotNet.dll",
+      "assemblyName": "YamlDotNet",
+      "assemblyVersion": "11.0.0.0",
+      "mvid": "2af5e758-5df3-4fbc-8def-e986ebd40c09",
+      "sha256": "4096835E9924C81D9DB39C9ED985E11EF8FAEAB3971870308E81C269D963E8F3",
+      "size": 221696,
+      "packageUrl": "pkg:nuget/YamlDotNet@11.1.3-nullable-enums-0003",
+      "originEvidence": {
+        "type": "official-nuget-package-asset",
+        "packageUrl": "pkg:nuget/YamlDotNet@11.1.3-nullable-enums-0003",
+        "downloadUrl": "https://api.nuget.org/v3-flatcontainer/yamldotnet/11.1.3-nullable-enums-0003/yamldotnet.11.1.3-nullable-enums-0003.nupkg",
+        "nupkgSha256": "09EEC3D4B6C3E97B630429CB8FEF5F125952DA365CD7E08D301E6E0381402CCF",
+        "signaturePolicy": "repository-signed",
+        "assetPath": "lib/net45/YamlDotNet.dll",
+        "assetSha256": "4096835E9924C81D9DB39C9ED985E11EF8FAEAB3971870308E81C269D963E8F3",
+        "assetSize": 221696
+      }
+    },
+    {
+      "id": "Game.Northwood.SCPSL",
+      "source": "scpslManaged",
+      "path": "Northwood.SCPSL.dll",
+      "assemblyName": "Northwood.SCPSL",
+      "assemblyVersion": "0.0.0.0",
+      "mvid": "a94da799-3f0e-4bc7-863c-8a234b779fe4",
+      "sha256": "6F23F7323760717752B90138FEA0F90DB56F6B7DEA6B9F37A93A0C8DACB38198",
+      "size": 4677120
     }
   ]
 }

@@ -23,19 +23,17 @@ public class Plugin : Plugin<Config>
     public SSTalkySettings Settings;
     public TalkyRuntime Runtime { get; private set; }
     public TalkyPerformanceMonitor PerformanceMonitor { get; private set; }
-    public CedModLookSyncMode LookSyncMode { get; private set; } = CedModLookSyncMode.StockSync;
-    public string LookSyncPatchDetail { get; private set; } = "not initialized";
+    public CedModLookSyncMode LookSyncMode { get; private set; } = CedModLookSyncMode.CedModUnsupported;
     public static Plugin Instance { get; private set; }
 
     internal bool IsLookSyncAvailable =>
-        _fullyEnabled && LookSyncMode != CedModLookSyncMode.CedModUnsupported;
+        LookSyncSelectionPolicy.IsHarmonyModeActive(_fullyEnabled, LookSyncMode);
 
     private CoroutineHandle _postEnableHandle;
     private int _lifecycleGeneration;
     private bool _enabled;
     private bool _fullyEnabled;
     private bool _pluginsEnabledSubscribed;
-    private bool _appliedPreferHarmonyLookSync;
     private CedModPluginState _appliedCedModState = CedModPluginState.Unreadable;
     private CedModCompatibilityReason _appliedCedModReason =
         CedModCompatibilityReason.ConfigurationUnreadable;
@@ -225,13 +223,8 @@ public class Plugin : Plugin<Config>
             FakeLookHandler = null;
         }
 
-        bool patchCleanupSucceeded = TryCleanup(
-            "remove the look-sync Harmony patch",
-            RemoveLookSyncPatchesIfPresent);
+        TryCleanup("remove the look-sync Harmony patch", LookSyncPatches.RemovePatches);
         LookSyncMode = CedModLookSyncMode.CedModUnsupported;
-        LookSyncPatchDetail = patchCleanupSucceeded
-            ? "disabled; Talky Harmony ownership removed"
-            : "disable cleanup failed; possible Talky Harmony ownership retained";
 
         if (runtime != null &&
             TryCleanup("dispose the Talky runtime", runtime.Dispose))
@@ -286,20 +279,14 @@ public class Plugin : Plugin<Config>
         }
     }
 
-    private static void RemoveLookSyncPatchesIfPresent()
-    {
-        if (HarmonyBridge.HarmonyPresent() || HarmonyBridge.HasOwnedPatchState())
-            HarmonyBridge.RemovePatches();
-    }
-
     private static void CleanupOrphanedHarmonyOwnership()
     {
-        if (!HarmonyBridge.HasOwnedPatchState())
+        if (!LookSyncPatches.HasOwnedPatchState())
             return;
 
         try
         {
-            HarmonyBridge.RemovePatches();
+            LookSyncPatches.RemovePatches();
         }
         catch (Exception exception)
         {
@@ -309,7 +296,7 @@ public class Plugin : Plugin<Config>
                 exception);
         }
 
-        if (HarmonyBridge.HasOwnedPatchState())
+        if (LookSyncPatches.HasOwnedPatchState())
         {
             throw new InvalidOperationException(
                 "Talky still detects prior Harmony ownership after owner-scoped cleanup.");
@@ -332,7 +319,7 @@ public class Plugin : Plugin<Config>
     private bool HasOwnedLifecycleState(bool includePerformanceMonitor = true)
     {
         return HasOwnedNonHarmonyLifecycleState(includePerformanceMonitor) ||
-               HarmonyBridge.HasOwnedPatchState();
+               LookSyncPatches.HasOwnedPatchState();
     }
 
     public void OnPluginsEnabled()
@@ -391,62 +378,53 @@ public class Plugin : Plugin<Config>
             _appliedCedModState = selection.State;
             _appliedCedModReason = selection.Reason;
 
-            bool preferHarmonyLookSync = Config.PreferHarmonyLookSync;
             bool patchApplied = false;
             string patchDetail;
-            if (!preferHarmonyLookSync)
-            {
-                RemoveLookSyncPatchesIfPresent();
-                patchDetail = "disabled by prefer_harmony_look_sync=false";
-            }
-            else if (selection.State == CedModPluginState.FakeSync)
+            if (selection.State == CedModPluginState.FakeSync)
             {
                 CedModRuntimeProbe selectedProbe =
                     labApiProbe.State == CedModPluginState.FakeSync
                         ? labApiProbe
                         : exiledProbe;
-                patchApplied = HarmonyBridge.ApplyCedModPatches(
+                patchApplied = LookSyncPatches.ApplyCedModPatches(
                     selectedProbe.Assembly,
                     out patchDetail);
             }
             else if (selection.State == CedModPluginState.NotPresent ||
                      selection.State == CedModPluginState.StockSync)
             {
-                patchApplied = HarmonyBridge.ApplyStockPatches(out patchDetail);
+                patchApplied = LookSyncPatches.ApplyStockPatches(out patchDetail);
             }
             else
             {
-                RemoveLookSyncPatchesIfPresent();
+                LookSyncPatches.RemovePatches();
                 patchDetail = "look-sync patch not attempted for an unsupported CedMod state";
             }
 
-            bool patchOwnershipPossible = HarmonyBridge.HasOwnedPatchState();
-            if (!patchApplied && patchOwnershipPossible)
+            if (!patchApplied && LookSyncPatches.HasOwnedPatchState())
             {
                 throw new InvalidOperationException(
                     "Talky cannot continue while a failed look-sync patch attempt retains " +
                     "possible Harmony ownership.");
             }
 
-            CedModLookSyncPlan plan = CedModCompatibilityPolicy.Resolve(
-                selection,
-                preferHarmonyLookSync,
-                patchApplied,
-                HarmonyBridge.HarmonyPresent(),
-                patchOwnershipPossible);
+            CedModLookSyncPlan plan = CedModCompatibilityPolicy.Resolve(selection, patchApplied);
             FakeLookHandler.ConfigureSyncMode(plan.Mode);
             FakeLookHandler.RegisterEvents();
-            _appliedPreferHarmonyLookSync = preferHarmonyLookSync;
             LookSyncMode = plan.Mode;
-            LookSyncPatchDetail = patchDetail;
             _fullyEnabled = true;
             ApplyCurrentPerformancePolicy();
 
-            LogCedModCompatibility(
-                labApiProbe,
-                exiledProbe,
-                plan,
-                patchDetail);
+            string status = $"Look-sync compatibility: mode={plan.Mode}, reason={plan.Reason}";
+            if (plan.Mode == CedModLookSyncMode.CedModUnsupported)
+            {
+                Logger.Error($"{status}. Head movement disabled. {patchDetail}. " +
+                             $"LabAPI[{labApiProbe.Detail}] EXILED[{exiledProbe.Detail}]");
+            }
+            else
+            {
+                Logger.Info(status);
+            }
 
             Logger.Debug("Was fully enabled.", Config.Debug);
         }
@@ -465,7 +443,7 @@ public class Plugin : Plugin<Config>
             }
 
             bool patchCleanupSucceeded =
-                TryCleanup("remove the look-sync Harmony patch", RemoveLookSyncPatchesIfPresent);
+                TryCleanup("remove the look-sync Harmony patch", LookSyncPatches.RemovePatches);
 
             if (!eventCleanupSucceeded || !patchCleanupSucceeded)
             {
@@ -480,9 +458,7 @@ public class Plugin : Plugin<Config>
             {
                 FakeLookHandler.ConfigureSyncMode(CedModLookSyncMode.CedModUnsupported);
                 FakeLookHandler.RegisterEvents();
-                _appliedPreferHarmonyLookSync = Config.PreferHarmonyLookSync;
                 LookSyncMode = CedModLookSyncMode.CedModUnsupported;
-                LookSyncPatchDetail = "post-enable recovery disabled outbound look sync";
                 _fullyEnabled = true;
                 ApplyCurrentPerformancePolicy();
                 Logger.Error(
@@ -505,12 +481,6 @@ public class Plugin : Plugin<Config>
         PerformanceMonitor?.Reconfigure(Config);
         Runtime?.ResetFaultDiagnostics();
         ApplyCurrentPerformancePolicy();
-        if (_fullyEnabled && Config.PreferHarmonyLookSync != _appliedPreferHarmonyLookSync)
-        {
-            Logger.Warn(
-                "prefer_harmony_look_sync changed while Talky is active; reload the plugin " +
-                "or restart the server to change look-sync hooks safely.");
-        }
         if (_fullyEnabled)
         {
             CedModSelection currentSelection = CedModCompatibilityPolicy.Select(
@@ -539,22 +509,6 @@ public class Plugin : Plugin<Config>
         Runtime.ApplyPerformancePolicy(policy);
     }
 
-    /// <summary>
-    /// Records a runtime structural-access failure without tearing down Talky's
-    /// voice, face, settings, runtime, or event-subscription ownership.
-    /// </summary>
-    internal void ReportLookSyncRuntimeFailure(string detail)
-    {
-        LookSyncMode = CedModLookSyncMode.CedModUnsupported;
-        LookSyncPatchDetail = detail;
-        ApplyCurrentPerformancePolicy();
-        Logger.Error(
-            "Outbound head-sync rewriting was disabled for this Talky lifecycle; " +
-            "voice and face features remain enabled. " + detail +
-            ". Update Talky's game references or the installed game/plugin build " +
-            "before retrying.");
-    }
-
     private void ValidateConfiguration()
     {
         // Normalize an omitted translations mapping before registering settings.
@@ -579,42 +533,11 @@ public class Plugin : Plugin<Config>
         }
     }
         
-    private void LogCedModCompatibility(
-        CedModRuntimeProbe labApiProbe,
-        CedModRuntimeProbe exiledProbe,
-        CedModLookSyncPlan plan,
-        string patchDetail)
-    {
-        string diagnostic =
-            $"Look-sync compatibility: mode={plan.Mode}, reason={plan.Reason}; " +
-            $"LabAPI[{labApiProbe.Detail}]; EXILED[{exiledProbe.Detail}]; " +
-            $"patch[{patchDetail}]";
-        switch (plan.Mode)
-        {
-            case CedModLookSyncMode.CedModFakeSync:
-            case CedModLookSyncMode.StockHarmony:
-                Logger.Info(diagnostic);
-                break;
-            case CedModLookSyncMode.CedModUnsupported:
-                Logger.Error(
-                    diagnostic + "; outbound head-sync rewriting is disabled, while " +
-                    "other Talky features remain enabled.");
-                break;
-            default:
-                if (plan.Reason == CedModCompatibilityReason.PatchUnavailable)
-                    Logger.Warn(diagnostic + "; using the vanilla event fallback.");
-                else
-                    Logger.Debug(diagnostic, Config.Debug);
-                break;
-        }
-    }
-
-        
     public override string Author { get; } = "TayTay";
-    public override Version Version { get; } = new Version(1, 0, 0, 3);
+    public override Version Version { get; } = new Version(1, 0, 0);
     public override string Name { get; } = "Talky";
     public override string Description { get; } = "A plugin that adds animations when players talk, react, and perform common actions.";
-    public override Version RequiredApiVersion { get; } = new Version(1, 1, 7, 0);
+    public override Version RequiredApiVersion { get; } = new Version(2, 0, 0, 0);
     
     public string githubRepo = "tayjay/Talky";
         

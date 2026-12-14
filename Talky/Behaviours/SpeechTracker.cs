@@ -2,13 +2,14 @@
 using LabApi.Features.Wrappers;
 using PlayerRoles;
 using PlayerRoles.FirstPersonControl.Thirdperson.Subcontrollers;
-using PlayerRoles.Voice;
+using PlayerRoles.PlayableScps.Scp953;
+using PlayerRoles.PlayableScps.Scp953.Disguises;
 using Talky.Bridges;
 using Talky.Performance;
 using Talky.Settings;
 using Talky.Voice;
-using Talky.Api;
 using UnityEngine;
+using VoiceChat.Codec;
 using Logger = LabApi.Features.Console.Logger;
 using PerformanceCounter = Talky.Performance.PerformanceCounter;
 
@@ -22,21 +23,23 @@ public sealed class SpeechTracker : MonoBehaviour
     private const int SpeechRangeObservationSamples = RollingVoiceEnergy.DefaultCapacity;
     private const float SpeechRangeContinuityGapSeconds = 0.25f;
     private const float MinimumAdaptiveVolumeRatio = 0.15f;
+    private const float SpeechTransitionSeconds = 0.075f;
+    private const int MaxPacketSamples = 5760; // 120 ms at 48 kHz, mono.
     private const int DecodeFailureThreshold = 8;
     private const float DecodeSuspensionSeconds = 10f;
 
     private readonly RollingVoiceEnergy _energy = new RollingVoiceEnergy();
-    private readonly float[] _samples = new float[OpusDecoder.MaxSamples];
+    private readonly float[] _samples = new float[MaxPacketSamples];
     private readonly RollingSpeechPercentiles _speechPercentiles =
         new RollingSpeechPercentiles();
     private readonly VoicePresentationState _voicePresentation =
         new VoicePresentationState();
 
     private Player _player;
-    private VoiceModuleBase _decoderModule;
-    private OpusDecoder _decoder;
     private bool _decoderAccessFailureLogged;
     private SpeechLevel _lastLevel = SpeechLevel.Init;
+    private float _levelChangeAt;
+    private bool _waitingForVisibleFace;
     private EmotionPresetType _overridePreset = EmotionPresetType.Neutral;
     private float _overrideEndTime;
     private EmotionPresetType _appliedPreset;
@@ -66,7 +69,6 @@ public sealed class SpeechTracker : MonoBehaviour
     internal bool LastPresentedVoiceWasAudible =>
         _audibleSpeechActivity.LastObservationWasAudible;
 
-    internal AuthoredNarrationSession AuthoredSession { get; private set; }
     public Player Player => _player;
     public ReferenceHub Hub => _player?.ReferenceHub;
     public Player Proxy { get; set; }
@@ -120,60 +122,7 @@ public sealed class SpeechTracker : MonoBehaviour
             if (_player == null || Plugin.Instance?.Config?.EnableHeadBobbing != true)
                 return false;
 
-            if (AuthoredSession != null) return AuthoredSession.IsActive && AuthoredSession.HeadBobbing;
             return _player.IsHuman || _player.Role == RoleTypeId.Scp3114;
-        }
-    }
-
-    private OpusDecoder OpusDecoder
-    {
-        get
-        {
-            if (_disposed || _player == null || _player.IsDestroyed)
-            {
-                ResetDecoderCache();
-                return null;
-            }
-
-            VoiceModuleBase module;
-            try
-            {
-                module = _player.VoiceModule;
-            }
-            catch (Exception exception)
-            {
-                ResetDecoderCache(clearFailure: false);
-                LogDecoderAccessFailure(exception);
-                return null;
-            }
-
-            if (module == null)
-            {
-                ResetDecoderCache();
-                return null;
-            }
-
-            if (!ReferenceEquals(module, _decoderModule))
-            {
-                ResetDecoderCache(clearFailure: _decoderModule != null);
-                _decoderModule = module;
-            }
-
-            if (_decoder != null)
-                return _decoder;
-
-            try
-            {
-                _decoder = new OpusDecoder();
-            }
-            catch (Exception exception)
-            {
-                LogDecoderAccessFailure(exception);
-                throw;
-            }
-
-            _decoderAccessFailureLogged = false;
-            return _decoder;
         }
     }
 
@@ -187,7 +136,7 @@ public sealed class SpeechTracker : MonoBehaviour
         if (player == null)
             return;
 
-        ResetDecoderCache();
+        _decoderAccessFailureLogged = false;
         _disposed = false;
         _player = player;
         RefreshSettings();
@@ -195,7 +144,7 @@ public sealed class SpeechTracker : MonoBehaviour
 
     internal void RefreshSettings()
     {
-        if (_player?.ReferenceHub == null || AuthoredSession != null)
+        if (_player?.ReferenceHub == null)
             return;
 
         try
@@ -218,9 +167,7 @@ public sealed class SpeechTracker : MonoBehaviour
 
     internal void OnSpawned(float now)
     {
-        AuthoredSession?.Dispose();
-        AuthoredSession = null;
-        ResetDecoderCache();
+        _decoderAccessFailureLogged = false;
         RefreshSettings();
         ResetPendingDefaultPreset();
         WriteEmotion(defaultPreset);
@@ -257,13 +204,18 @@ public sealed class SpeechTracker : MonoBehaviour
 
         try
         {
-            if (AuthoredSession != null)
-            {
-                if (!AuthoredSession.IsActive || AuthoredSession.IsPaused) return;
-                lowThreshold = AuthoredSession.LowDecibels;
-                highThreshold = AuthoredSession.HighDecibels;
-            }
             ApplyPendingDefaultPreset(now);
+            // A disguise can change without a spawn, a new packet or a new speech level.
+            if (_waitingForVisibleFace && !HasCoveredFace(_player.RoleBase))
+            {
+                _waitingForVisibleFace = false;
+                _lastLevel = SpeechLevel.Init;
+                if (_overrideEndTime > now)
+                    WriteEmotion(_overridePreset);
+                else if (!ShouldAnimateFace)
+                    WriteEmotion(PresentedDefaultPreset);
+            }
+
             if (_overrideEndTime > now)
                 return;
 
@@ -273,18 +225,13 @@ public sealed class SpeechTracker : MonoBehaviour
                 _lastLevel = SpeechLevel.Init;
             }
 
-            if (_lastLevel == SpeechLevel.Init)
-            {
-                ApplyEmotion(PresentedDefaultPreset);
-                _lastLevel = SpeechLevel.Reset;
-            }
-
             if (!WasRecentlySpeaking(now, resetTime))
             {
                 if (_lastLevel != SpeechLevel.Reset || CurrentVolumeRatio != 0f)
                 {
                     ApplyEmotion(PresentedDefaultPreset);
                     _lastLevel = SpeechLevel.Reset;
+                    _levelChangeAt = 0f;
                     CurrentVolumeRatio = 0f;
                     CurrentHeadBobDrive = 0f;
                 }
@@ -323,10 +270,9 @@ public sealed class SpeechTracker : MonoBehaviour
                     break;
             }
 
-            if (level == _lastLevel)
+            if (!ChangeSpeechLevel(level, now))
                 return;
 
-            _lastLevel = level;
             switch (level)
             {
                 case SpeechLevel.Silent:
@@ -344,6 +290,29 @@ public sealed class SpeechTracker : MonoBehaviour
         {
             Logger.Debug(exception, Plugin.Instance?.Config?.Debug == true);
         }
+    }
+
+    private bool ChangeSpeechLevel(SpeechLevel level, float now)
+    {
+        if (level == _lastLevel)
+        {
+            _levelChangeAt = 0f;
+            return false;
+        }
+
+        // Only Quiet <-> Loud needs confirmation. Onset, silence and resets are immediate.
+        if (_lastLevel is SpeechLevel.Quiet or SpeechLevel.Loud &&
+            level is SpeechLevel.Quiet or SpeechLevel.Loud)
+        {
+            if (_levelChangeAt == 0f)
+                _levelChangeAt = now + SpeechTransitionSeconds;
+            if (now < _levelChangeAt)
+                return false;
+        }
+
+        _levelChangeAt = 0f;
+        _lastLevel = level;
+        return true;
     }
 
     /// <summary>
@@ -365,7 +334,6 @@ public sealed class SpeechTracker : MonoBehaviour
 
     internal int DecodeVoicePacket(byte[] data, int length, float now)
     {
-        if (AuthoredSession != null) return 0;
         // Opus reads the pinned buffer natively, so validate bounds before crossing the native boundary.
         if (_disposed || _player == null || _player.IsDestroyed ||
             data == null || length <= 0 || length > data.Length)
@@ -375,43 +343,26 @@ public sealed class SpeechTracker : MonoBehaviour
             return 0;
 
         TalkyPerformanceMonitor monitor = Plugin.Instance?.PerformanceMonitor;
-        monitor?.Count(PerformanceCounter.VoiceBytes, length);
 
         try
         {
-            OpusDecoder decoder = OpusDecoder;
+            // Pooled voice modules can replace their decoder between lives. The game owns it.
+            OpusDecoder decoder = _player.VoiceModule?.Decoder;
             if (decoder == null)
                 return 0;
 
-            long decodeStarted = monitor?.Begin(PerformanceMetric.OpusDecode) ?? -1L;
-            int decoded;
-            try
-            {
-                decoded = decoder.Decode(data, length, _samples);
-            }
-            finally
-            {
-                monitor?.End(PerformanceMetric.OpusDecode, decodeStarted);
-            }
-
+            int decoded = decoder.Decode(data, length, _samples);
             if (decoded <= 0)
             {
                 monitor?.Count(PerformanceCounter.VoiceDecodeFailures);
                 return 0;
             }
 
-            long energyStarted = monitor?.Begin(PerformanceMetric.EnergyUpdate) ?? -1L;
-            try
-            {
-                PrepareSpeechRangeWrite(now);
-                _sourcePresentationMeanSquare = WritePcmSamples(_samples, 0, decoded, true);
-            }
-            finally
-            {
-                monitor?.End(PerformanceMetric.EnergyUpdate, energyStarted);
-            }
+            PrepareSpeechRangeWrite(now);
+            _sourcePresentationMeanSquare = WritePcmSamples(_samples, 0, decoded);
 
             _decodeFailures = 0;
+            _decoderAccessFailureLogged = false;
             monitor?.Count(PerformanceCounter.VoiceDecodeSuccesses);
             return decoded;
         }
@@ -419,9 +370,11 @@ public sealed class SpeechTracker : MonoBehaviour
         {
             monitor?.Count(PerformanceCounter.VoiceDecodeFailures);
             RecordDecodeFailure(now);
-            // Avoid building per-packet diagnostics when debug logging is disabled.
-            if (Plugin.Instance?.Config?.Debug == true)
-                Logger.Debug("Voice decode failed: " + exception, true);
+            if (!_decoderAccessFailureLogged)
+            {
+                _decoderAccessFailureLogged = true;
+                Logger.Error($"Voice analysis failed and will retry ({exception.GetType().Name}) {exception.Message}");
+            }
             return 0;
         }
     }
@@ -438,7 +391,6 @@ public sealed class SpeechTracker : MonoBehaviour
 
     internal bool PresentVoiceFrom(SpeechTracker source, int decodedSamples, float now)
     {
-        if (AuthoredSession != null) return false;
         if (_disposed || source == null || source._disposed)
             return false;
 
@@ -462,40 +414,6 @@ public sealed class SpeechTracker : MonoBehaviour
             activityFloorMeanSquare);
         _audibleSpeechActivity.Observe(now, audible);
         return true;
-    }
-
-    internal void BindAuthoredSession(AuthoredNarrationSession session)
-    {
-        AuthoredSession = session;
-        defaultPreset = session.IdleEmotion;
-        _shouldAnimateFace = session.AnimateFace;
-        Proxy = null;
-        ResetAuthoredSignal();
-    }
-
-    internal void ResetAuthoredSignal(bool writeEmotion = true)
-    {
-        _energy.Reset();
-        _speechPercentiles.Reset();
-        ResetSpeechRangeObservationWindow();
-        _voicePresentation.Reset();
-        ResetAudibleSpeech();
-        ResetPendingDefaultPreset();
-        CurrentVolumeRatio = CurrentHeadBobDrive = 0f;
-        _overrideEndTime = 0f;
-        _lastLevel = SpeechLevel.Init;
-        _hasAppliedPreset = false;
-        if (writeEmotion) WriteEmotion(AuthoredSession?.IdleEmotion ?? EmotionPresetType.Neutral);
-    }
-
-    internal void FeedAuthoredPcm(float[] samples, int offset, int count, float now)
-    {
-        // TryFeed validates ownership and commits the consumed clock before this callback-free write.
-        double energy = WritePcmSamples(samples, offset, count, false);
-        // Authored recordings use a fixed profile, independent of microphone calibration.
-        _voicePresentation.TryPresentMeanSquare(count, energy, now);
-        _audibleSpeechActivity.Observe(now, SpeechAnimationMath.IsMeanSquareAtOrAboveActivityFloor(
-            energy, GetActivityFloorMeanSquare(AuthoredSession.LowDecibels)));
     }
 
     public void OverrideEmotion(EmotionPresetType preset, int durationMs) =>
@@ -593,7 +511,7 @@ public sealed class SpeechTracker : MonoBehaviour
 
     public void Reset()
     {
-        ResetDecoderCache();
+        _decoderAccessFailureLogged = false;
         _energy.Reset();
         _speechPercentiles.Reset();
         ResetSpeechRangeObservationWindow();
@@ -657,18 +575,15 @@ public sealed class SpeechTracker : MonoBehaviour
         if (_hasAppliedPreset && _appliedPreset == preset)
             return;
 
-        // Never put authored expressions in the global database or its late-join replay.
-        // Retain the private owner after stop until respawn/destruction: no native fallback.
-        if (AuthoredSession != null)
+        PlayerRoleBase role = _player.RoleBase;
+        if (HasCoveredFace(role))
         {
-            if (AuthoredSession.TryWriteEmotion(preset))
-            {
-                _appliedPreset = preset;
-                _hasAppliedPreset = true;
-            }
+            _waitingForVisibleFace = role.RoleTypeId == RoleTypeId.Scp953;
+            _hasAppliedPreset = false;
             return;
         }
 
+        _waitingForVisibleFace = false;
         bool emotionChanged = _player.Emotion != preset;
         if (emotionChanged)
             _player.Emotion = preset;
@@ -676,8 +591,25 @@ public sealed class SpeechTracker : MonoBehaviour
         _appliedPreset = preset;
         _hasAppliedPreset = true;
         if (emotionChanged)
-            Plugin.Instance?.Runtime?.RecordEmotionWrite();
+            Plugin.Instance?.PerformanceMonitor?.Count(PerformanceCounter.EmotionWrites);
     }
+
+    internal static bool HasCoveredFace(PlayerRoleBase role)
+    {
+        RoleTypeId visible = role.RoleTypeId;
+        if (visible == RoleTypeId.Scp953)
+            visible = GetDisguiseRole(role);
+        return visible is RoleTypeId.NtfPrivate or RoleTypeId.NtfSergeant or
+            RoleTypeId.NtfSpecialist or RoleTypeId.NtfCaptain or
+            RoleTypeId.ChaosConscript or RoleTypeId.ChaosRifleman or
+            RoleTypeId.ChaosMarauder or RoleTypeId.ChaosRepressor;
+    }
+
+    // The network role remains SCP-953 even when the active model is human.
+    private static RoleTypeId GetDisguiseRole(PlayerRoleBase role) =>
+        role is Scp953Role { TargetDisguiseSafe: Scp953RoleDisguise disguise }
+            ? disguise.TargetRole
+            : RoleTypeId.Scp953;
 
     private static void ConfigSnapshot(out int resetTime, out double lowThreshold, out double highThreshold)
     {
@@ -700,21 +632,17 @@ public sealed class SpeechTracker : MonoBehaviour
         _lastSourcePacketTime = now;
     }
 
-    private double WritePcmSamples(float[] samples, int offset, int count, bool observeSpeechRange)
+    private double WritePcmSamples(float[] samples, int offset, int count)
     {
         bool preserveBatchEnvelope = count > _energy.Capacity;
         double maximumMeanSquare = 0d;
         while (count > 0)
         {
-            int untilBoundary = observeSpeechRange
-                ? _speechRangeCadence.SamplesUntilObservation
-                : _energy.Capacity;
-            int chunk = Math.Min(count, untilBoundary);
+            int chunk = Math.Min(count, _speechRangeCadence.SamplesUntilObservation);
             _energy.Write(samples, offset, chunk);
             if (preserveBatchEnvelope)
                 maximumMeanSquare = Math.Max(maximumMeanSquare, _energy.PresentationMeanSquare);
-            if (observeSpeechRange)
-                ObserveSpeechRange(chunk);
+            ObserveSpeechRange(chunk);
             offset += chunk;
             count -= chunk;
         }
@@ -752,29 +680,6 @@ public sealed class SpeechTracker : MonoBehaviour
 
     private static bool IsFinite(double value) =>
         !double.IsNaN(value) && !double.IsInfinity(value);
-
-    private void ResetDecoderCache(bool clearFailure = true)
-    {
-        OpusDecoder decoder = _decoder;
-        _decoderModule = null;
-        _decoder = null;
-        if (clearFailure)
-            _decoderAccessFailureLogged = false;
-        decoder?.Dispose();
-    }
-
-    private void LogDecoderAccessFailure(Exception exception)
-    {
-        if (_decoderAccessFailureLogged)
-            return;
-
-        _decoderAccessFailureLogged = true;
-        Logger.Error(
-            "Talky could not initialize voice analysis; " +
-            "voice analysis is unavailable for this packet and Talky will retry. " +
-            (exception?.GetType().Name ?? "Unknown error") + ": " +
-            (exception?.Message ?? "No diagnostic was supplied."));
-    }
 
     private double GetActivityFloorMeanSquare(double activityFloorDecibels)
     {
